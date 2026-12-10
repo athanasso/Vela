@@ -21,9 +21,10 @@ import android.icu.text.Transliterator
  * in Latin letters than have the Hebrew dropped). So a run is romanized whenever it is in a script
  * the SPEAKING voice can't read: a Hebrew run is romanized for an English, Russian or Chinese voice
  * alike; a Russian voice keeps Cyrillic (its own script) but still romanizes Hebrew. Only the voice's
- * OWN script is left in place. CJK ideographs and kana are the one exception, NEVER romanized for any
- * voice: ICU reads Han as Chinese pinyin ("明治通り" becomes "ming zhitongri", not "Meiji-dori"), a
- * confidently-wrong reading, so kanji/kana are left to the native CJK voices Vela ships.
+ * OWN script is left in place. CJK ideographs and kana are the one exception, NEVER romanized by ICU
+ * for any voice: ICU reads Han as Chinese pinyin ("明治通り" becomes "ming zhitongri", not "Meiji-dori"),
+ * a confidently-wrong reading. A real Latin name from the dictionary (OpenStreetMap's name:en) still
+ * replaces a CJK name for a reader of another script; an unmapped one is left in place.
  */
 object SpokenScript {
 
@@ -92,12 +93,22 @@ object SpokenScript {
         // every entry on every call, and the nav banner calls this twice per GPS fix on the main
         // thread: with a downloaded region's names loaded that was ~60 ms once a second, four
         // dropped frames and a visible lurch of the puck (the "jitter" of issue #251, 2026-09-03).
-        if (text.none { needsRomanizing(it, voiceScript) }) return text
+        if (text.none { unreadable(it, voiceScript) }) return text
         var s = text
         for ((local, latin) in preparedFor(dict, voiceScript)) {
             if (s.contains(local)) s = s.replace(local, latin)
         }
         return s
+    }
+
+    /** Whether a line for the [voiceLang] voice is worth holding for [dict] to fill: it has a
+     *  letter that voice cannot read (neither its own script nor Latin) and no name in [dict]
+     *  covers it yet. The drive's opener waits on this ([VoiceGuide.speakOpener]). */
+    fun waitsForLatin(text: String, voiceLang: String?, dict: Map<String, String>): Boolean {
+        val code = voiceLang?.lowercase()?.substringBefore('-')?.substringBefore('_')
+        val voiceScript = VOICE_SCRIPT[code] ?: Character.UnicodeScript.LATIN
+        if (text.none { unreadable(it, voiceScript) }) return false
+        return dict.keys.none { it.isNotEmpty() && text.contains(it) }
     }
 
     /** [dict] digested for [applyDict]: only the entries that can ever match for a reader of
@@ -114,7 +125,7 @@ object SpokenScript {
         }
         val entries = dict.entries.asSequence()
             .filter { (local, latin) ->
-                local.isNotBlank() && latin.isNotBlank() && local != latin && local.any { needsRomanizing(it, script) }
+                local.isNotBlank() && latin.isNotBlank() && local != latin && local.any { unreadable(it, script) }
             }
             .sortedByDescending { it.key.length }
             .map { it.key to it.value }
@@ -139,7 +150,10 @@ object SpokenScript {
         while (i < n) {
             if (needsRomanizing(text[i], voiceScript)) {
                 val start = i
-                while (i < n && needsRomanizing(text[i], voiceScript)) i++
+                // A run takes in the marks inside its words: a Devanagari vowel sign, a Thai tone
+                // mark or a Hebrew point is not a letter, and a run cut at one handed ICU each
+                // consonant alone and left the mark in the spoken text.
+                while (i < n && (needsRomanizing(text[i], voiceScript) || joinsRun(text[i]))) i++
                 out.append(romanize(text.substring(start, i)))
             } else {
                 out.append(text[i])
@@ -147,6 +161,31 @@ object SpokenScript {
             }
         }
         return out.toString()
+    }
+
+    /** A combining mark, or a zero-width joiner or non-joiner, which belongs to the word around it. */
+    private fun joinsRun(c: Char): Boolean = when (Character.getType(c)) {
+        Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt() -> true
+        else -> c == '\u200C' || c == '\u200D'
+    }
+
+    /** A letter a reader of [script] can't read, for the dictionary swap: neither the reader's own
+     *  script nor Latin. Unlike [needsRomanizing], CJK counts, since a real Latin name from the
+     *  dictionary is right for it where an ICU guess is not. A Han reader (zh, ja) reads kana too. */
+    private fun unreadable(c: Char, script: Character.UnicodeScript): Boolean {
+        if (!Character.isLetter(c)) return false
+        val s = Character.UnicodeScript.of(c.code)
+        if (s == script) return false
+        return when (s) {
+            Character.UnicodeScript.LATIN,
+            Character.UnicodeScript.COMMON,
+            Character.UnicodeScript.INHERITED,
+            -> false
+            Character.UnicodeScript.HIRAGANA,
+            Character.UnicodeScript.KATAKANA,
+            -> script != Character.UnicodeScript.HAN
+            else -> true
+        }
     }
 
     /** A letter the [voiceScript] voice can't pronounce and ICU can romanize well: its script is

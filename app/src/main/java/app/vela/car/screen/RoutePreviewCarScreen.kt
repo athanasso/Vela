@@ -9,7 +9,6 @@ import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.CarText
-import androidx.car.app.model.Distance
 import androidx.car.app.model.DistanceSpan
 import androidx.car.app.model.DurationSpan
 import androidx.car.app.model.ItemList
@@ -30,12 +29,14 @@ import kotlinx.coroutines.launch
 
 /** Route preview for a chosen destination: fetches routes via [app.vela.core.data.MapDataSource],
  *  lists them with live ETAs on a map showing the route framed, and on "Go" names the picked route
- *  and starts [NavSession]. */
+ *  and starts [NavSession]. [place], when the destination is a Google place, is asked for as the
+ *  place, so the route ends at its entrance as the phone's does ([app.vela.core.data.DestinationPlaces]). */
 class RoutePreviewCarScreen(
     carContext: CarContext,
     private val deps: CarDeps,
     private val destName: String,
     private val dest: LatLng,
+    private val place: app.vela.core.model.Place? = null,
 ) : Screen(carContext), DefaultLifecycleObserver {
 
     private var routes: List<Route> = emptyList()
@@ -113,7 +114,9 @@ class RoutePreviewCarScreen(
             .build()
 
     private fun routeRow(r: Route): Row {
-        val secs = (r.durationInTrafficSeconds ?: r.durationSeconds).toLong()
+        // Whole minutes, rounded as the phone and the map's time bubbles round them: the host
+        // drops the seconds, and showed 28 min in the row beside a 29 min bubble.
+        val secs = Math.round((r.durationInTrafficSeconds ?: r.durationSeconds) / 60.0) * 60L
         val title = r.summary?.takeIf { it.isNotBlank() } ?: destName
         // The RoutePreviewNavigationTemplate REQUIRES every route row to carry a DurationSpan or
         // DistanceSpan on its title/texts (else "All rows must have either a distance or duration
@@ -122,7 +125,7 @@ class RoutePreviewCarScreen(
         val text = SpannableString("  ·  ")
         text.setSpan(DurationSpan.create(secs), 0, 1, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
         text.setSpan(
-            DistanceSpan.create(Distance.create(distanceValue(r.distanceMeters), distanceUnit())),
+            DistanceSpan.create(app.vela.car.ManeuverMapper.carDistance(r.distanceMeters, app.vela.ui.Units.imperial.value)),
             text.length - 1, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE,
         )
         return Row.Builder()
@@ -131,12 +134,6 @@ class RoutePreviewCarScreen(
             .build()
     }
 
-    private fun distanceUnit(): Int =
-        if (app.vela.ui.Units.imperial.value) Distance.UNIT_MILES else Distance.UNIT_KILOMETERS
-
-    private fun distanceValue(meters: Double): Double =
-        if (app.vela.ui.Units.imperial.value) meters / 1609.344 else meters / 1000.0
-
     private fun fetchRoutes() {
         // Don't invalidate() here — this runs during onGetTemplate (which already returns the loading
         // template); invalidate mid-build is a no-op the host discourages. Only invalidate on completion.
@@ -144,14 +141,18 @@ class RoutePreviewCarScreen(
         lifecycleScope.launch {
             // The GPS fix may still be locking when this screen opens — poll up to ~15 s for a location
             // instead of giving up immediately (which left the screen stuck on "loading" forever).
-            var from = deps.locationProvider.lastKnown()
+            // A fresh, good fix first ([app.vela.core.location.StartFix]); the plain last-known one only without it.
+            fun here() = deps.locationProvider.startFix()?.at ?: deps.locationProvider.lastKnown()
+            var from = here()
             var tries = 0
             while (from == null && tries < 30) {
                 kotlinx.coroutines.delay(500)
-                from = deps.locationProvider.lastKnown()
+                from = here()
                 tries++
             }
             origin = from
+            // Reroutes and rechecks to the same point ask for the place too.
+            place?.let { p -> app.vela.core.data.DestinationPlaces.rememberPlace(dest, p.name, p.address, p.featureId) }
             routes = if (from == null) emptyList()
             else runCatching {
                 // The avoid settings (car Settings or the phone's chooser); without them a car
@@ -188,7 +189,14 @@ class RoutePreviewCarScreen(
                     if (app.vela.core.voice.VelaPiper.isReady(carContext.applicationContext)) app.vela.core.voice.VelaPiper.ENGINE_ID else null
                 else -> savedRaw
             }
-            deps.navSession.start(named, dest, destName, engine, emptyList(), TravelMode.DRIVE)
+            // Where the car is now, from a fresh, good fix only, as the phone's Start: a drive started
+            // away from the route plans again quietly from it, pinned to the car's course while it
+            // moves, and one started rolling along the route opens with "Continue on".
+            val start = deps.locationProvider.startFix()
+            deps.navSession.start(
+                named, dest, destName, engine, emptyList(), TravelMode.DRIVE,
+                from = start?.at, fromCourseDeg = start?.courseDeg,
+            )
             runCatching { NavigationService.start(carContext.applicationContext) }
             // VelaCarSession opens the drive screen when the session reports the drive.
         }

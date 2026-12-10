@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.vela.R
 import app.vela.core.data.tiles.MapStyle
+import app.vela.ui.BikeShareLayer
 import app.vela.ui.Buildings3d
 import app.vela.ui.GoogleFree
 import app.vela.ui.MapLook
@@ -78,11 +80,14 @@ internal fun BoxScope.LayersCorner(vm: MapViewModel, landscapeChrome: Boolean, d
     var open by remember { mutableStateOf(false) }
     // The button takes the accent while something beyond the default map is on. 3D buildings are
     // on by default, so they do not count.
-    val anyLayerOn = SatelliteLayer.on.value || Traffic.on.value || TransitLayer.on.value || Topography.on.value || app.vela.ui.WazeAlertsPrefs.masterOn.value
+    val anyLayerOn = SatelliteLayer.on.value || Traffic.on.value || TransitLayer.on.value || BikeShareLayer.on.value || Topography.on.value || app.vela.ui.WazeAlertsPrefs.masterOn.value
     Box(
         modifier = Modifier
             .align(Alignment.TopEnd)
             .statusBarsPadding()
+            // Beside a navigation bar on the side (landscape on Android 8 head units and older
+            // phones), the button sat half under it; the other map buttons already keep clear.
+            .navigationBarsPadding()
             // One-line landscape chrome: the chips sit beside the bar, so the button rises a
             // whole row (matches the compass margin in VelaMapView). 23 dp from the end puts
             // this 42 dp button's center on the line the other map buttons share (#778).
@@ -172,6 +177,9 @@ private fun LayersPanel(vm: MapViewModel, onClose: () -> Unit) {
                 Tile(stringResource(R.string.map_layers_transit), TransitLayer.on.value, { TransitLayer.set(ctx, !TransitLayer.on.value) }) {
                     GlyphDisc(Sym.Train, it)
                 },
+                Tile(stringResource(R.string.map_layers_bike_share), BikeShareLayer.on.value, { BikeShareLayer.set(ctx, !BikeShareLayer.on.value) }) {
+                    GlyphDisc(Sym.DirectionsBike, it)
+                },
                 Tile(stringResource(R.string.map_layers_terrain), Topography.on.value, { Topography.set(ctx, !Topography.on.value) }) {
                     GlyphDisc(Sym.Terrain, it)
                 },
@@ -202,6 +210,8 @@ private fun LayersPanel(vm: MapViewModel, onClose: () -> Unit) {
         // Driving mode (issue #727): the map alone in the drive's layout, from the map's own
         // panel. Its bar's X comes back to this button.
         ActionRow(stringResource(R.string.driving_mode), Sym.DirectionsCar) { onClose(); vm.enterDrivingMode() }
+        // The ruler (issue #910): tap points, read the distance, nothing kept.
+        ActionRow(stringResource(R.string.measure_distance), Sym.Straighten) { onClose(); vm.startMeasure() }
     }
 }
 

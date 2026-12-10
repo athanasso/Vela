@@ -14,6 +14,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import app.vela.car.screen.CarDeps
 import app.vela.car.screen.MainCarScreen
+import app.vela.car.screen.MapReloadCarScreen
 import app.vela.core.model.LatLng
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,9 @@ class VelaCarSession(private val deps: CarDeps) : Session(), DefaultLifecycleObs
     }
 
     override fun onCreate(owner: LifecycleOwner) {
+        CarBridge.live = true
+        app.vela.diag.TripNote.add("car: screen up")
+        ManeuverMapper.bannedNote = runCatching { carContext.getString(app.vela.R.string.nav_turn_may_be_banned_short) }.getOrDefault("")
         // Feed live GPS into NavSession while the car session is alive. Mirrors the phone's fix gate:
         // GPS fixes with accuracy ≤ 50 m drive guidance; coarser fixes are ignored for nav.
         // Cancel any prior collector first so a re-delivered onCreate can't leak a second one.
@@ -63,25 +67,77 @@ class VelaCarSession(private val deps: CarDeps) : Session(), DefaultLifecycleObs
                 if (on) showDriveScreen()
             }
         }
+        // A map surface left stuck by a dead Vela process: a moment off the map gets a new one.
+        val renderer = deps.mapRenderer(carContext)
+        renderer.onSurfaceStuck = {
+            carContext.getCarService(ScreenManager::class.java).push(MapReloadCarScreen(carContext, renderer))
+        }
         CarLocationAccess.check(carContext)
+        // The guidance voice, as the phone's map starts it: a process the car started has no map,
+        // and a voice never started holds every line (GuidanceVoiceSetup).
+        app.vela.voice.GuidanceVoiceSetup.ensure(carContext.applicationContext, deps.voiceGuide, deps.piperSynth)
+        // The camera and speeding alerts that run from the fixes, which this feed hands in too, so
+        // the car gets them with the phone locked and the app never opened (DriveAlerts).
+        app.vela.ui.DriveAlerts.bind(carContext.applicationContext, deps.navSession, deps.voiceGuide)
         feedJob = scope.launch {
             // Wait for the permission: the landing screen asks for it when the car connected
             // before Vela was set up on the phone.
             CarLocationAccess.granted.first { it }
+            // The car card's location service, so the car map keeps its fixes with the phone
+            // locked (NavigationService.holdForCar). It goes when the session does.
+            app.vela.service.NavigationService.holdForCar(carContext.applicationContext)
             deps.locationProvider.updates().collect { loc ->
                 // The simulated position counts as a fix. A demo drive's fixes do not: the phone
                 // feeds those to the session itself.
                 val gps = loc.provider == android.location.LocationManager.GPS_PROVIDER ||
                     loc.provider == app.vela.core.location.SIM_PROVIDER
-                if (gps && (!loc.hasAccuracy() || loc.accuracy <= 50f)) {
-                    val speed = if (loc.hasSpeed()) loc.speed.toDouble() else null
-                    deps.navSession.onLocation(LatLng(loc.latitude, loc.longitude), app.vela.ui.Units.imperial.value, speed)
-                }
+                if (gps && (!loc.hasAccuracy() || loc.accuracy <= 50f)) carFix(loc)
             }
         }
     }
 
+    /**
+     * One fix from the car screen's own feed, steered like the phone's: through the shared
+     * position filter ([app.vela.core.location.GuidanceFix]) with the fix's accuracy, a course
+     * only while moving, and a crawl read as 0 on a wide fix or with the phone at rest. While the
+     * phone's feed runs it is the drive's, and this one stands down, so each fix reaches the
+     * engine once. The fix then goes to the look-ahead alerts ([app.vela.ui.DriveAlerts]).
+     */
+    private fun carFix(loc: android.location.Location) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (loc.provider == android.location.LocationManager.GPS_PROVIDER && (!loc.hasAccuracy() || loc.accuracy <= 50f)) {
+            val t = (if (loc.elapsedRealtimeNanos != 0L) loc.elapsedRealtimeNanos else loc.time * 1_000_000L) / 1e9
+            app.vela.ui.AutoParking.onFix(t, LatLng(loc.latitude, loc.longitude), if (loc.hasSpeed()) loc.speed.toDouble() else null)
+        }
+        if (app.vela.core.location.GuidanceFix.phoneFeeding(now)) return
+        val acc = if (loc.hasAccuracy()) loc.accuracy.toDouble() else null
+        val sp = if (loc.hasSpeed()) loc.speed.toDouble() else null
+        val wide = (acc ?: 0.0) > app.vela.core.location.Stillness.ACC_TRUST_M
+        val slow = app.vela.core.location.Stillness.SLOW_MPS
+        val still = app.vela.core.location.Stillness.still
+        val course = if (loc.hasBearing() && sp != null && sp > 0.5 && (!wide || sp >= slow)) loc.bearing.toDouble() else null
+        val speed = sp?.let { if (it < slow && (wide || still)) 0.0 else it }
+        val tSec = (if (loc.elapsedRealtimeNanos != 0L) loc.elapsedRealtimeNanos else loc.time * 1_000_000L) / 1e9
+        val take = app.vela.core.location.GuidanceFix.take(
+            LatLng(loc.latitude, loc.longitude), tSec, acc, sp,
+            if (loc.hasSpeedAccuracy()) loc.speedAccuracyMetersPerSecond.toDouble() else null,
+            if (loc.hasBearing()) loc.bearing.toDouble() else null,
+            if (loc.hasBearingAccuracy()) loc.bearingAccuracyDegrees.toDouble() else null,
+            still,
+        )
+        if (!take.fresh) return
+        deps.navSession.onLocation(
+            take.out.position, app.vela.ui.Units.imperial.value, speed,
+            accuracyM = acc, bearingDeg = course, fromFix = take.out.accepted,
+        )
+        app.vela.ui.DriveAlerts.onCarFix(take.out.position, tSec, speed, course)
+    }
+
     override fun onDestroy(owner: LifecycleOwner) {
+        // The car's screen going away with the car stopped after a drive: the driver is leaving it.
+        app.vela.ui.AutoParking.leave("car screen disconnected")
+        CarBridge.live = false
+        app.vela.diag.TripNote.add("car: screen gone")
         feedJob?.cancel()
         scope.cancel()
         deps.stopMapRenderer() // the shared map renderer lives for the session; stop its collector here
@@ -112,8 +168,13 @@ class VelaCarSession(private val deps: CarDeps) : Session(), DefaultLifecycleObs
         val screens = carContext.getCarService(ScreenManager::class.java)
         // Before the first screen exists, onCreateScreen decides.
         if (screens.stackSize == 0 || screens.top is ActiveNavCarScreen) return
-        screens.popToRoot()
-        screens.push(ActiveNavCarScreen(carContext, deps))
+        // A host that is already gone throws here (see ActiveNavCarScreen).
+        try {
+            screens.popToRoot()
+            screens.push(ActiveNavCarScreen(carContext, deps))
+        } catch (e: androidx.car.app.HostException) {
+            android.util.Log.i("VelaCar", "car host call failed: ${e.message}")
+        }
     }
 
     /** A navigation intent delivered while the app is already running (the host reuses the session). */

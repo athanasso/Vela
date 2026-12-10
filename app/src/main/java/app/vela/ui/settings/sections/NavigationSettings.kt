@@ -72,6 +72,23 @@ internal fun NavigationSettingsScreen(
             // The top focusable control: Back routes its DOWN here, UP from here goes back to Back.
             switchModifier = topRow,
         )
+        GroupDivider()
+        ToggleRow(
+            label = stringResource(R.string.settings_lock_screen_nav),
+            checked = app.vela.ui.LockScreenNav.on.value,
+            onCheckedChange = { app.vela.ui.LockScreenNav.set(context, it) },
+            hint = stringResource(R.string.settings_lock_screen_nav_hint),
+        )
+        // Lighting the screen for a turn shows the route only over the lock screen, so it hides
+        // with the switch above.
+        if (app.vela.ui.LockScreenNav.on.value) {
+            ToggleRow(
+                label = stringResource(R.string.settings_wake_for_turns),
+                checked = app.vela.ui.LockScreenNav.wake.value,
+                onCheckedChange = { app.vela.ui.LockScreenNav.setWake(context, it) },
+                hint = stringResource(R.string.settings_wake_for_turns_hint),
+            )
+        }
 
         // Which route chooser Directions opens. The Google-style picker graduated from an
         // experiment to the default on 2026-09-18; the classic panel stays one toggle away.
@@ -81,6 +98,21 @@ internal fun NavigationSettingsScreen(
             checked = app.vela.ui.RoutePicker.googleStyle.value,
             onCheckedChange = { app.vela.ui.RoutePicker.set(context, it) },
             hint = stringResource(R.string.settings_route_picker_hint),
+        )
+        GroupDivider()
+        NoTollRouteRow()
+        ToggleRow(
+            label = stringResource(R.string.settings_toll_transponder),
+            checked = app.vela.ui.TollTransponder.on.value,
+            onCheckedChange = { app.vela.ui.TollTransponder.set(context, it) },
+            hint = stringResource(R.string.settings_toll_transponder_hint),
+        )
+        // Asks before a drive with tolls starts (issue #909), off by default.
+        ToggleRow(
+            label = stringResource(R.string.settings_toll_warning),
+            checked = app.vela.ui.TollWarning.on.value,
+            onCheckedChange = { app.vela.ui.TollWarning.set(context, it) },
+            hint = stringResource(R.string.settings_toll_warning_hint),
         )
 
         // Route bar (issue #228). Off by default: it is extra chrome on the nav screen, and the
@@ -101,6 +133,17 @@ internal fun NavigationSettingsScreen(
             onCheckedChange = { routeBar = it; vm.setRouteBar(it) },
             hint = stringResource(R.string.settings_route_bar_hint),
         )
+        if (routeBar) {
+            // Off by default: a bar the driver turned on stays visible (issue #1058).
+            var hideEmpty by remember { mutableStateOf(prefs.getBoolean("route_bar_hide_empty", false)) }
+            GroupDivider()
+            ToggleRow(
+                label = stringResource(R.string.settings_route_bar_hide_empty),
+                checked = hideEmpty,
+                onCheckedChange = { hideEmpty = it; vm.setRouteBarHideEmpty(it) },
+                hint = stringResource(R.string.settings_route_bar_hide_empty_hint),
+            )
+        }
         GroupDivider()
         ToggleRow(
             label = stringResource(R.string.settings_nav_north_up),
@@ -176,7 +219,7 @@ internal fun NavigationSettingsScreen(
             hint = stringResource(R.string.settings_prefer_buttons_hint),
         )
         GroupDivider()
-        ZoomKeyRows()
+        MapKeyRows()
         GroupDivider()
         ToggleRow(
             label = stringResource(R.string.settings_pip_turn_card),
@@ -191,6 +234,40 @@ internal fun NavigationSettingsScreen(
             onCheckedChange = { app.vela.ui.FasterRouteAuto.set(context, it) },
             hint = stringResource(R.string.settings_faster_auto_hint),
         )
+        // The least saving an unanswered offer is taken for (issue #1029), hidden with the switch.
+        if (app.vela.ui.FasterRouteAuto.accept.value) {
+            androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(stringResource(R.string.settings_faster_auto_min), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                    val minFocus = remember { List(app.vela.ui.FasterRouteAuto.MIN_SAVE_CHOICES.size) { FocusRequester() } }
+                    app.vela.ui.FasterRouteAuto.MIN_SAVE_CHOICES.forEachIndexed { i, minutes ->
+                        FilterChip(
+                            selected = app.vela.ui.FasterRouteAuto.minSave.value == minutes,
+                            onClick = { app.vela.ui.FasterRouteAuto.setMinSave(context, minutes) },
+                            // The minutes print as the offer card prints its saving.
+                            label = {
+                                Text(
+                                    if (minutes == 0) stringResource(R.string.settings_faster_auto_min_any)
+                                    else app.vela.ui.formatDuration(minutes * 60.0)
+                                )
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.dpadHighlight(CircleShape).dpadRowSibling(minFocus, i),
+                        )
+                    }
+                }
+            }
+            // Under a minimum, smaller savings are left out unless asked for (#1029).
+            if (app.vela.ui.FasterRouteAuto.minSave.value > 0) {
+                ToggleRow(
+                    label = stringResource(R.string.settings_faster_offer_smaller),
+                    checked = app.vela.ui.FasterRouteAuto.offerSmaller.value,
+                    onCheckedChange = { app.vela.ui.FasterRouteAuto.setOfferSmaller(context, it) },
+                    hint = stringResource(R.string.settings_faster_auto_min_hint),
+                )
+            }
+        }
         GroupDivider()
         ToggleRow(
             label = stringResource(R.string.settings_pause_in_bar),
@@ -267,28 +344,29 @@ internal fun NavigationSettingsScreen(
         Text(
             stringResource(R.string.settings_puck_shape),
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 20.dp, top = 12.dp),
         )
-        listOf(
-            app.vela.ui.PuckStyle.SHAPE_ARROW to stringResource(R.string.settings_puck_shape_arrow),
-            app.vela.ui.PuckStyle.SHAPE_CAR to stringResource(R.string.settings_puck_shape_car),
-            app.vela.ui.PuckStyle.SHAPE_UFO to stringResource(R.string.settings_puck_shape_ufo),
-            app.vela.ui.PuckStyle.SHAPE_SHIP to stringResource(R.string.settings_puck_shape_ship),
-            app.vela.ui.PuckStyle.SHAPE_DUCK to stringResource(R.string.settings_puck_shape_duck),
-        ).forEach { (id, label) ->
+        Text(
+            stringResource(R.string.settings_puck_shape_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 4.dp),
+        )
+        app.vela.ui.map.PuckPicker.SHAPES.forEach { (id, labelRes) ->
             SelectableRow(
-                label = label,
+                label = stringResource(labelRes),
                 selected = app.vela.ui.PuckStyle.shape.value == id,
                 onClick = { app.vela.ui.PuckStyle.setShape(context, id) },
             )
         }
         // What the drive will show, drawn by the same code.
         val puckKey = app.vela.ui.PuckStyle.key()
-        val puckPreview = androidx.compose.runtime.remember(puckKey) { run {
-            // The alternatives preview as the 3D model they drive as; the arrow stays its flat self.
-            val mesh = app.vela.ui.map.PuckModels.forShape(app.vela.ui.PuckStyle.shape.value, app.vela.ui.PuckStyle.carColor.value)
-            (if (mesh != null) app.vela.ui.map.puck3DPreviewBitmap(mesh, 202) else app.vela.ui.map.navPuckBitmap()).asImageBitmap()
-        } }
+        val puckPreview = androidx.compose.runtime.remember(puckKey) {
+            // The alternatives preview as the 3D model they drive as; the arrow as it is drawn now.
+            val shape = app.vela.ui.PuckStyle.shape.value
+            if (shape == app.vela.ui.PuckStyle.SHAPE_ARROW) app.vela.ui.map.navPuckBitmap().asImageBitmap()
+            else app.vela.ui.map.puckPreviewBitmap(shape, app.vela.ui.PuckStyle.carColor.value, 202).asImageBitmap()
+        }
         androidx.compose.foundation.Image(
             puckPreview, contentDescription = null,
             modifier = Modifier.padding(start = 20.dp, top = 4.dp).size(64.dp),
@@ -298,11 +376,7 @@ internal fun NavigationSettingsScreen(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf(
-                    "red" to R.string.settings_car_red, "blue" to R.string.settings_car_blue,
-                    "white" to R.string.settings_car_white, "green" to R.string.settings_car_green,
-                    "yellow" to R.string.settings_car_yellow,
-                ).forEach { (id, label) ->
+                app.vela.ui.map.PuckPicker.CAR_COLORS.forEach { (id, label) ->
                     FilterChip(
                         selected = app.vela.ui.PuckStyle.carColor.value == id,
                         onClick = { app.vela.ui.PuckStyle.setCarColor(context, id) },
@@ -314,7 +388,7 @@ internal fun NavigationSettingsScreen(
             }
         }
 
-        var trafficLights by remember { mutableStateOf(prefs.getBoolean("nav_traffic_lights", false)) }
+        var trafficLights by remember { mutableStateOf(prefs.getBoolean("nav_traffic_lights", app.vela.ui.map.NAV_TRAFFIC_LIGHTS_DEFAULT)) }
         GroupDivider()
         ToggleRow(
             label = stringResource(R.string.settings_nav_tap_places),
@@ -339,6 +413,15 @@ internal fun NavigationSettingsScreen(
             checked = app.vela.ui.NavEndConfirm.on.value,
             onCheckedChange = { app.vela.ui.NavEndConfirm.set(context, it) },
             hint = stringResource(R.string.settings_confirm_end_nav_hint),
+        )
+        // Lane arrows on the car's turn card (issue #866), on by default; the car's settings have
+        // the same switch.
+        GroupDivider()
+        ToggleRow(
+            label = stringResource(R.string.settings_car_lanes),
+            checked = app.vela.ui.CarLanes.on.value,
+            onCheckedChange = { app.vela.ui.CarLanes.set(context, it) },
+            hint = stringResource(R.string.settings_car_lanes_hint),
         )
         // The speed + limit badge, phone and car (issue #625). On by default; a dash that shows
         // both already makes it clutter.
@@ -367,6 +450,41 @@ internal fun NavigationSettingsScreen(
             onCheckedChange = { app.vela.ui.SpeedingAlert.set(context, it) },
             hint = stringResource(R.string.settings_speeding_alert_hint),
         )
+        // Warning before the posted limit ahead drops sharply (issue #857): off by default, with
+        // the size of drop and the voice nested under it. The logic is in :core LimitDrops.
+        GroupDivider()
+        ToggleRow(
+            label = stringResource(R.string.settings_limit_drop_alert),
+            checked = app.vela.ui.LimitDropAlert.on.value,
+            onCheckedChange = { app.vela.ui.LimitDropAlert.set(context, it) },
+            hint = stringResource(R.string.settings_limit_drop_alert_hint),
+        )
+        if (app.vela.ui.LimitDropAlert.on.value) {
+            androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(stringResource(R.string.settings_limit_drop_min), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                    val dropFocus = remember { List(app.vela.ui.LimitDropAlert.KMH.size) { FocusRequester() } }
+                    val values = if (app.vela.ui.Units.imperial.value) app.vela.ui.LimitDropAlert.MPH else app.vela.ui.LimitDropAlert.KMH
+                    val unit = if (app.vela.ui.Units.imperial.value) "mph" else "km/h"
+                    values.forEachIndexed { i, v ->
+                        FilterChip(
+                            selected = app.vela.ui.LimitDropAlert.level.intValue == i,
+                            onClick = { app.vela.ui.LimitDropAlert.setLevel(context, i) },
+                            label = { Text("$v $unit") },
+                            shape = CircleShape,
+                            modifier = Modifier.dpadHighlight(CircleShape).dpadRowSibling(dropFocus, i),
+                        )
+                    }
+                }
+            }
+            ToggleRow(
+                label = stringResource(R.string.settings_limit_drop_voice),
+                checked = app.vela.ui.LimitDropAlert.voice.value,
+                onCheckedChange = { app.vela.ui.LimitDropAlert.setVoice(context, it) },
+                hint = stringResource(R.string.settings_limit_drop_voice_hint),
+            )
+        }
         }
 
         SettingsGroup {
@@ -454,6 +572,15 @@ internal fun NavigationSettingsScreen(
         }
         Spacer(Modifier.height(8.dp))
         LiveRechecksGroup(vm)
+        Spacer(Modifier.height(8.dp))
+        SettingsGroup {
+            ToggleRow(
+                label = stringResource(R.string.settings_fused_position),
+                checked = app.vela.ui.FreeFused.on.value,
+                onCheckedChange = { app.vela.ui.FreeFused.set(context, it) },
+                hint = stringResource(R.string.settings_fused_position_hint),
+            )
+        }
         Spacer(Modifier.height(24.dp))
     }
 }

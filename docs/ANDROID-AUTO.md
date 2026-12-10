@@ -121,6 +121,28 @@ whether a car will list Vela.
    Search it for `CAR.VALIDATOR` and `PlayGearheadService`. A reboot stops the capture. Scrub
    any coordinates before attaching it to an issue.
 
+## Gearslip speaks the turns with its own voice
+
+Gearslip, an app that takes Android Auto's place on the phone, reads each turn aloud in the car
+itself. Vela's mute, on the car screen or the phone, does not reach that voice. To silence it,
+turn off Sound and voice > Spoken directions in Gearslip's car settings.
+
+## The "Connected to your car" notification
+
+While a car shows Vela and no drive runs, Vela keeps a quiet "Connected to your car"
+notification, on its own silent channel, "Car connection". A drive turns it into the drive's
+notification, and the drive's end, or an arrival with the car still connected, turns it back. It
+goes away when the car disconnects. The two are one notification, so there is never one of each.
+
+It is what keeps the car map's position moving with the phone locked under a replacement for
+Android Auto, such as Gearslip or AARE. Android stops location for an app shown only on the car's
+screen once the phone locks, unless the app runs a notification like this one. Google's Android
+Auto passes on its own location access, so there the car map keeps its position either way.
+
+If the car connects while the phone is locked, Android 11 and later may not let Vela read the
+location until you open Vela on the phone once, unless Vela may use location all the time and its
+battery use is unrestricted. After that the car keeps its position with the phone locked.
+
 ## Why Vela will not bundle the old Android Auto SDK
 
 Some sideloaded car apps (Fermata, and projects built on it) appear on Android
@@ -155,7 +177,14 @@ lenient aftermarket unit, or a Play listing all need no proprietary code at all.
 ## Known rough edge: de-Googled and sandboxed-Play ROMs
 
 Android Auto is part of Google Play services, so it works on a de-Googled ROM only where
-sandboxed Google Play is set up and Android Auto is talking to it. The ownership check above is
-what stops sideloaded navigation apps there, Vela included, and nothing inside the app can
-answer it. A listing on Google Play, a head unit running full Android, or a car running Android
-natively are the ways around it.
+sandboxed Google Play is set up and Android Auto is talking to it. There it lists only apps
+installed from the Play Store
+([GrapheneOS usage guide](https://grapheneos.org/usage#android-auto)), so no sideloaded
+navigation app is listed, Vela included: it checks the install source, and `adb install -i` and
+King Installer do not get past it.
+[Gearslip](https://github.com/twinksoftware/Gearslip), free and open source and made alongside
+Vela, can show Vela in the car instead. So can [AARE](https://github.com/prototux/AARE), which
+can fetch the certificate that many cars from about 2020 on ask for, and two Gearslip forks,
+[Graphene Auto](https://github.com/psychobarge/graphene-auto) and
+[myCar](https://github.com/SirioNero/MyCar). All are made by other people. A listing on Google Play, a head unit running
+full Android, or a car running Android natively are the other ways around it.

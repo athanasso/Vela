@@ -219,6 +219,15 @@ object SavedActions {
  *  again through here; a holder so MapScreen takes no new callback (it is at the method limit). */
 object RouteActions {
     @Volatile var camerasChanged: (() -> Unit)? = null
+    /** The Bike tab's "Bike share" chip flipped [BikeShareTrips]: the bike-share trips are asked
+     *  for again, the bike routes are not. */
+    @Volatile var bikeShareChanged: (() -> Unit)? = null
+    /** Turn-by-turn cycling steps between a bike-share leg's two stations, from the bike router. */
+    @Volatile var bikeDirections: (suspend (app.vela.core.model.LatLng, app.vela.core.model.LatLng) -> List<String>)? = null
+    /** The same from the walk router, for a bike-share trip's walks on the Bike tab. */
+    @Volatile var walkDirections: (suspend (app.vela.core.model.LatLng, app.vela.core.model.LatLng) -> List<String>)? = null
+    /** Starts leg-by-leg guidance on a bike-share trip from the Bike tab. */
+    @Volatile var startTransit: ((app.vela.core.model.TransitItinerary) -> Unit)? = null
     /** "Add to home screen" in the route card's menu: pins the trip on screen as a shortcut. */
     @Volatile var pinTrip: ((label: String, iconKey: String, themed: Boolean) -> Unit)? = null
     /** The current trip's travel mode as a shortcut glyph key, the dialog's starting pick. */
@@ -230,6 +239,8 @@ object RouteActions {
 object ParkingActions {
     /** Saves the current position as the parking spot. False with no fix. */
     @Volatile var saveHere: (() -> Boolean)? = null
+    /** Saves a given point as the parking spot: the car's arrival card, with the car's own fix. */
+    @Volatile var saveAt: ((app.vela.core.model.LatLng) -> Unit)? = null
     /** Was the trip that just ended a drive? Walking to a place parks nothing. */
     @Volatile var arrivedByCar: (() -> Boolean)? = null
     /** When the current spot was saved, in epoch milliseconds. 0 with none. */
@@ -245,4 +256,23 @@ object ShapeActions {
  *  asked again for open places: a holder, since MapScreen cannot take another callback. */
 object SearchActions {
     @Volatile var openNow: ((on: Boolean) -> Unit)? = null
+}
+
+/** Settings > Search "Open now on by default" (#1027), default off. On, a search for a kind of
+ *  place ([app.vela.core.search.SearchKind.isKindQuery]) is asked the way the results list's Open
+ *  now chip asks it, and the list opens with the chip on. */
+object OpenNowDefault {
+    val on = mutableStateOf(false)
+
+    fun init(context: Context) {
+        on.value = prefs(context).getBoolean(KEY, false)
+    }
+
+    fun set(context: Context, value: Boolean) {
+        on.value = value
+        prefs(context).edit().putBoolean(KEY, value).apply()
+    }
+
+    private fun prefs(c: Context) = c.getSharedPreferences("vela_settings", Context.MODE_PRIVATE)
+    private const val KEY = "open_now_default"
 }

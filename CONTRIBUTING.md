@@ -42,10 +42,12 @@ and traps for changing the code are in [CLAUDE.md](CLAUDE.md), which is written 
 - **Never trust a remembered Google response.** Field numbers and array positions move. If
   you touch a parser, check it against a real response.
 - **Commit subjects are the changelog users read.** Write them as plain sentences. A subject
-  that starts with "Docs:" is left out of the in-app notes.
-- **Install the hooks once:** `bash scripts/install-hooks.sh`. CI fails a push whose added text
-  has an em dash, a British spelling, or an AI attribution line. The hook runs the same check
-  before anything is public.
+  that starts with "Docs:" is left out of the in-app notes, and so is one that starts with
+  "Hidden:", for work behind a switch that is off for everyone.
+- **Install the hooks once:** `bash scripts/install-hooks.sh`. CI fails a push whose added
+  English text has an em dash or a British spelling, or whose commit message has an AI
+  attribution line. Translations may use dashes. The hook runs the same check before anything
+  is public.
 
 ## Bug reports and feature requests
 
@@ -106,9 +108,13 @@ AI help is welcome, for code and for reports, as long as a person stands behind 
 ## Pull requests
 
 - Small and focused: one change each.
+- Open it as a draft. Push everything it needs, then press **Ready for review**: that is when it
+  gets reviewed. After that, push again only when a review asks for a change. A pull request
+  opened ready is made a draft automatically.
 - Say what changed and why. If it touches the interface or navigation, say which device you
   checked it on. If an AI assistant wrote part of it, say which model and version.
-- Anything merged reaches nightly users within a day and everyone else within about a week.
+- A change that lands goes to the canary build first, then to the nightly once `main` moves, and
+  to the weekly stable after that.
 
 ## Conduct
 

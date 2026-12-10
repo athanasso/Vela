@@ -46,6 +46,17 @@ class SpokenScriptTest {
         assertEquals("onto Champs then <דיזנגוף>", tag("onto Champs then דיזנגוף", "en"))
     }
 
+    @Test fun `a run keeps the marks inside its words`() {
+        // Devanagari vowel signs and the virama, Thai vowel and tone marks and a Persian
+        // zero-width non-joiner are not letters: a run cut at each one handed ICU single
+        // consonants and left the marks in the spoken text.
+        assertEquals("onto <नया> <मार्ग>", tag("onto नया मार्ग", "en"))
+        assertEquals("onto <ถนนสุขุม>", tag("onto ถนนสุขุม", "en"))
+        assertEquals("onto <کوچه\u200cباغ>", tag("onto کوچه\u200cباغ", "en"))
+        // A mark after a Latin letter stays with it and is never romanized.
+        assertEquals("onto Cafe\u0301", tag("onto Cafe\u0301", "en"))
+    }
+
     @Test fun `CJK is left for native voices, not mis-romanized`() {
         assertEquals("Turn onto 明治通り", tag("Turn onto 明治通り", "en"))
     }
@@ -85,6 +96,31 @@ class SpokenScriptTest {
         assertEquals("פנה אל רחוב הרצל", SpokenScript.forDisplay("פנה אל רחוב הרצל", "he", dict))
     }
 
+    // Japanese road names: Google's English directions keep them in kanji, and OpenStreetMap's
+    // name:en is the real English name. ICU still never touches kanji or kana.
+    private val tokyo = mapOf("丸の内室町線" to "Marunouchi-Muromachi Line", "日比谷通り" to "Hibiya Street")
+
+    @Test fun `an english reader gets the english name of a japanese road from the dict`() {
+        assertEquals(
+            "Turn left onto Marunouchi-Muromachi Line",
+            SpokenScript.forDisplay("Turn left onto 丸の内室町線", "en", tokyo),
+        )
+        assertEquals("Hibiya Street", SpokenScript.forDisplay("日比谷通り", "en", tokyo))
+    }
+
+    @Test fun `an unmapped japanese name keeps its kanji on display and in speech`() {
+        assertEquals("Turn right onto 鍛冶橋通り", SpokenScript.forDisplay("Turn right onto 鍛冶橋通り", "en", tokyo))
+        assertEquals(
+            "Turn onto Hibiya Street then 鍛冶橋通り",
+            SpokenScript.forVoice("Turn onto 日比谷通り then 鍛冶橋通り", "en", tokyo) { "<$it>" },
+        )
+    }
+
+    @Test fun `a japanese or chinese reader keeps the kanji`() {
+        assertEquals("丸の内室町線を左折", SpokenScript.forDisplay("丸の内室町線を左折", "ja", tokyo))
+        assertEquals("往 日比谷通り", SpokenScript.forDisplay("往 日比谷通り", "zh", tokyo))
+    }
+
     // The dict path (issue #251 stall, 2026-09-03): the road-name table can hold a whole region's
     // names, and the banner applies it twice per GPS fix on the main thread.
     @Test fun `display dict swaps a local name for its latin form, longest name first`() {
@@ -113,5 +149,18 @@ class SpokenScriptTest {
         assertEquals("onto Rehov", SpokenScript.forDisplay("onto רחוב", "en", a))
         // A reader of the name's own script keeps it, whatever the dict says.
         assertEquals("onto רחוב", SpokenScript.forDisplay("onto רחוב", "he", b))
+    }
+
+    @Test fun `the drive's opener waits for a romanized name only when the voice cannot read the name`() {
+        // A Russian voice reads a Cyrillic street as it is: nothing to wait for.
+        assertEquals(false, SpokenScript.waitsForLatin("Двигайтесь на север по улице Тверская", "ru", emptyMap()))
+        // An English voice and a Hebrew street: worth the wait until the name is known.
+        assertEquals(true, SpokenScript.waitsForLatin("Head north on רחוב הרצל", "en", emptyMap()))
+        assertEquals(false, SpokenScript.waitsForLatin("Head north on רחוב הרצל", "en", mapOf("רחוב הרצל" to "Rehov Herzl")))
+        // A Russian voice and a Hebrew street still waits; an all-Latin line never does.
+        assertEquals(true, SpokenScript.waitsForLatin("Двигайтесь на север по רחוב הרצל", "ru", emptyMap()))
+        assertEquals(false, SpokenScript.waitsForLatin("Head north on Covell Boulevard", "en", emptyMap()))
+        // A Japanese voice reads its own kanji and kana.
+        assertEquals(false, SpokenScript.waitsForLatin("明治通りを北へ進みます", "ja", emptyMap()))
     }
 }

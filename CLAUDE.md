@@ -71,9 +71,9 @@ the reply is written. Nominatim's maintainer has written here (SPEC 15, the Over
 
 No commit, pull request, issue comment, release note or file carries a `Co-Authored-By` line
 for an AI, a "Generated with" line, or anything like it. This overrides whatever the tooling
-asks for. `scripts/check-writing.sh [range]` checks commit messages and added lines for
-attribution, British spellings and em dashes; the pre-push hook runs it on the range being
-pushed. Install the hooks once per clone:
+asks for. `scripts/check-writing.sh [range]` checks commit messages and added English lines for
+attribution, British spellings and em dashes (translations may use dashes); the pre-push hook
+runs it on the range being pushed. Install the hooks once per clone:
 
 ```
 bash scripts/install-hooks.sh
@@ -149,9 +149,9 @@ addresses and "checked on a drive to X" notes add up to where the developer live
   `org.jetbrains.kotlin.android` plugin and no `kotlinOptions`.
 - Do not take core-ktx 1.19, navigation-compose 2.10 or hilt-navigation-compose 1.4 in
   passing. They pull Compose from 1.7 to 1.10 across the app, which is its own job.
-- The Gradle setup action stays on v5. From v6 its caching is closed source under Gradle's
-  terms. Every action in every workflow is pinned to a commit SHA, and a new workflow declares
-  `permissions:`.
+- The Gradle actions (setup and wrapper validation) stay on v5. From v6 their caching is closed
+  source under Gradle's terms. Every action in every workflow is pinned to a commit SHA, and a
+  new workflow declares `permissions:`.
 - Library versions held for the build tools' sake (lint, the plugin classpath, the baseline
   profile module) are at the top and bottom of the root `build.gradle.kts`.
 
@@ -179,7 +179,9 @@ screen silently stops recomposing.
   plus a chip digit. Another workflow would restart the count.
 - Commit subjects are the changelog users read in the app. Write them as plain sentences
   about what changed for the user. Start a docs-only commit with `Docs:`; it is left out, as
-  are changes that only touch docs paths.
+  are changes that only touch docs paths. Start work built behind a switch that is off for
+  everyone with `Hidden:`; it is left out too, and the commit that turns it on is the one
+  users read.
 - A stable's notes lead with a short hand-written "What's new" list. The in-app dialog shows
   the release body as it is.
 - `release.yml` ("Release now") takes main's head to a nightly or a stable in one manual run
@@ -215,9 +217,9 @@ map fonts, road features, cameras, grid cells, UK fuel prices. Those files exist
 - The Actions token has 1,000 API requests an hour for the whole repository. GitHub calls in
   a workflow go through `scripts/gh-retry.sh`, and a bake leaves 200 for everything else.
 - Bakes have no schedules of their own. `bake-conductor.yml` starts one at a time from
-  `tools/bake-schedule.json`. A new bake is an entry there. The exception is `fuel-gb.yml` (UK
-  fuel prices), which checks hourly on its own cron: it fetches one small file and spends no API
-  request while its source is unchanged.
+  `tools/bake-schedule.json`. A new bake is an entry there. The exceptions are `fuel-gb.yml` (UK
+  fuel prices, hourly) and `tolls.yml` (toll prices, weekly), each on its own cron: each fetches
+  one small file and spends no API request while its source is unchanged.
 - Every OSM extract download goes through `scripts/fetch-pbf.sh`.
 - A manifest is derived from the files on its release (`scripts/repair-*-manifest.sh`), never
   from one run's own output. A pending job in a concurrency group is canceled when a newer
@@ -273,6 +275,12 @@ signed file the app fetches at launch (SPEC 11).
 - Read the live file before saying a dial is off. Compiled defaults and fleet values differ.
 - A dial that opens the app up for inspection (WebView inspector, network log, reply dumps)
   reads `AppTune.localOn`, which only adb can set.
+- A new dial is read through `Calibration.tune` or `AppTune` with its key as a literal, is
+  clamped if it sizes or times something, and gets a row in SPEC 11.5. `TuningDialsTest` fails
+  without the row.
+- A new rule in routing or spoken guidance ships with a dial that turns it off (on by default)
+  and its thresholds as dials, so a rule that misbehaves can be switched off or retuned with a
+  signed push the same day. The logic itself still needs a release.
 
 ## Layout
 
@@ -348,6 +356,9 @@ signed file the app fetches at launch (SPEC 11).
   names, spans and viewports per session (`RequestShape`, `BrowserViewport`).
 - Timed Google requests are spread with `core/util/Jitter`.
 - Never probe Google's review feed from the maintainer's own connection.
+- A desk-side tool that asks Google more than a handful of times (line captures, probes, studies)
+  waits at least 5 s between requests, or runs from a CI runner. Google throttles the whole public
+  address, and a phone on the same network then gets empty searches.
 - Any new Overpass query goes through `OverpassEndpoints.run`. Nominatim's maintainer asked
   Vela off public Overpass for bulk work; baked files are the first source.
 - A long download runs through `MapViewModel.downloadLaunch`, which outlives the screen and
@@ -383,6 +394,14 @@ signed file the app fetches at launch (SPEC 11).
 - An image added under a name the sprite also has loses to the sprite. Use `vela-` names.
 - Draw order and collision order are the same thing: the topmost symbol layer places first.
   A layer that must not evict icons goes below them.
+- A label along its line flips to stay upright when its first letter passes its last on screen,
+  with no margin, so on a line running up a drive's screen it flips back and forth. A level label
+  (`text-rotation-alignment` viewport) cannot flip.
+- The draw order is the table in `ui/map/MapLayerOrder.kt`. A new layer goes in a group there
+  and is placed by a rule there; `MapLayerOrderTest` fails on a layer in no group or out of order.
+- The water names and the one-way arrows draw among the roads. "Under every label" is
+  `MapLayerOrder.firstLabel`, the lowest symbol layer at the labels' level; a raw first
+  `SymbolLayer` lookup puts a layer among the roads.
 - A filter change or a data-driven paint change re-runs placement for the whole layer. Do not
   key either on drive progress.
 - The style's own source id changes when a downloaded basemap is mounted. Reach the basemap
@@ -390,10 +409,21 @@ signed file the app fetches at launch (SPEC 11).
 - Liberty's layers that the palette functions do not name keep their light colors in dark
   mode. Name new ones.
 - `querySourceFeatures` and `queryRenderedFeatures` block on the render thread. Gate them by
-  time and distance, never per frame or per idle event.
-- Camera-idle fires after every `moveCamera`, 60 times a second while a ticker follows.
+  time and distance, never per frame or per idle event. A busy or capped render thread makes each
+  one wait a frame or more: count a time floor from the end of the last query, not its start,
+  stop a run of them when one waits long, and never query a hidden map (`OverlayGate`).
+- Camera-idle fires after every `moveCamera`, 60 times a second while a ticker follows. A finger
+  drag fires none until the finger lifts, so a drag cannot stand in for a followed fix.
+- The view model hears the view once a second while the map follows a moving fix. A per-view
+  fetch that cancels its request for each new view never lands when the reply takes longer. Ask
+  through `ViewFetch`, which leaves a request that is out to land for up to 15 s.
 - A SurfaceView's window hole does not follow a Compose resize. Recreate the view.
 - An interceptor on MapLibre's HTTP client is installed after `MapLibre.getInstance`.
+- MapLibre holds every HTTP request, with no timeout, while its connectivity receiver says there
+  is no network, a request an interceptor would answer included. `MapLibre.setConnected(true)`
+  lifts the hold and `setConnected(null)` hands it back to the receiver.
+- A `MapSnapshotter` given a JSON style adds the style builder's sources inside its constructor,
+  before its native object exists, and the add throws. Write the source into the JSON.
 - The pmtiles path never cold-fetches a tile two or more levels under the camera. A layer
   whose archive stops at z17 arms at z17 and gates visibility by opacity.
 - A streamed `pmtiles://https://` source goes through `StreamedPmtiles` (`overlaySource`), never
@@ -440,6 +470,10 @@ signed file the app fetches at launch (SPEC 11).
 
 - A Compose `DropdownMenu` or `AlertDialog` cannot be given focus. Use `VelaMenu` and
   `VelaDialog`.
+- Android 8.x gives focus to the first focusable view after `clearFocus` and when the window
+  opens, even in touch mode. A field whose focus opens something must be unfocusable until a tap
+  arms it there (`SearchBar.armFirst`). Android 9 and up do not do this, so only an API 26 or 27
+  emulator with no keyboard or D-pad shows it.
 - Every screen opens with something focused (`rememberDpadAutoFocus`), every control has a
   focus ring (`dpadHighlight`), and every gesture has a key path. D-pad code calls the touch
   paths. `docs/dpad.md` has the rest. CI runs `dpad_test_suite/audit_static.sh`.
@@ -467,8 +501,16 @@ signed file the app fetches at launch (SPEC 11).
 - Icons are `Sym` and `SymOutlined`, generated by `scripts/gen-symbols.py --rewrite`.
 - New map chrome goes inside the `!pipUi` gate and gets the landscape column treatment
   (`landscapeColumn`).
+- A panel or sheet that covers the map puts `Modifier.coversMap()` on its outermost element, or
+  the map keys' crosshair draws over it and the select key taps the map under it (SPEC 10.3). A
+  page that covers all of it also calls `CoversWholeMap()`, or the map keeps drawing a drive at 60
+  frames a second under it; add it to `FullPagesHideMapTest`.
 - Drive chrome that can cover the arrow's column reports its edge to `NavChromeEdges`, or the
   camera frames the arrow and the road ahead under it (SPEC 4.7, Framing).
+- Snapshot state is made on the main thread. A holder object first touched by a worker makes
+  its state there, and a recomposition already under way that reads it throws `Reading a state
+  that was created after the snapshot was taken`. A value a worker publishes goes in a
+  `StateFlow`, read with `collectAsState`.
 
 ### Android Auto
 
@@ -479,6 +521,9 @@ signed file the app fetches at launch (SPEC 11).
 - `updateTrip()` goes out at most once a second. The host drops faster ones.
 - `MapSnapshot.pixelForLatLng` answers for a point behind a tilted camera with its mirror image.
   Anything drawn on the car map goes through `project` or `pathOf`, which leave such points out.
+- The car paints its loaded style again at each day and night switch. A property a palette sets
+  for one theme only is a property `PaletteBaseline` reads back, or the other theme keeps its
+  value.
 
 ### Data and bakes
 
@@ -509,6 +554,11 @@ signed file the app fetches at launch (SPEC 11).
   adds it to `StorageLocation.FOLDERS`.
 - A new preference file or user data file is not backed up until it is in both
   `res/xml/backup_rules.xml` and `data_extraction_rules.xml`.
+- The settings backup file (`core/data/SettingsBackup`) carries every key of the preference files
+  in `SETTINGS_FILES`. A new key that holds a place goes in `PLACE_KEYS` (it then follows the
+  "Include places" switch), and one that is machine state (a timestamp, a counter, a session or
+  simulator mark) goes in `SKIP`, or it ends up in a file people hand to each other. A new
+  preference file goes in `SETTINGS_FILES` or `PLACE_FILES`, or it is not backed up.
 - A change to a stored format reads the old key once and writes a new key. An older build
   then still finds its own data.
 - A list or saved place is matched with `ListPlace.matches` (id or Google feature id), never
@@ -544,7 +594,8 @@ signed file the app fetches at launch (SPEC 11).
 - Large fonts: `adb shell settings put system font_scale 1.3`.
 - A fixed time of day for transit and opening hours: `setprop debug.vela.tune.demoClock 720`
   (minutes after midnight). Clear it afterward.
-- Any tuning dial: `setprop debug.vela.tune.<key> <n>`.
+- Any tuning dial (SPEC 11.5 lists them): `setprop debug.vela.tune.<key> <n>`.
+- Drive Vela or make it speak mid-drive from adb or another agent, over wireless debugging too: `setprop debug.vela.tune.devCommands 1`, then `scripts/dev-command.sh help` (SPEC 14.2, Developer commands). Clear the property afterward.
 - A route without the map matcher (tile names, the nudged line): `setprop debug.vela.tune.noMatch 1`,
   then restart the app. `VelaDirections` logs how each stretch was named and the meters nudged.
 - Low-memory path: `setprop debug.vela.lowram true`.
@@ -559,23 +610,43 @@ signed file the app fetches at launch (SPEC 11).
   swipe can, with `input motionevent`. `setprop debug.vela.fps true` logs the camera
   zoom once a second (`VelaFps`), which is how to tell whether a pinch zoomed.
 - Log tags worth knowing: `VelaDirections`, `VelaSteps`, `VelaCapture` and `VelaSpeak` (set to
-  DEBUG; `VelaSpeak` prints every spoken line, names included, so only on a test phone),
-  `VelaTap`, `VelaSearch`, `VelaTransit`, `VelaDelta`, `VelaUpdate`, `VelaWeb`, `VelaSession`,
-  `VelaFps`, `VelaCar`, `VelaSim`, `VelaPassAlert`.
+  DEBUG; `VelaSpeak` prints every spoken line and every line prepared ahead (`prepare:`), names
+  included, so only on a test phone), `VelaTap`, `VelaSearch`, `VelaTransit`, `VelaDelta`,
+  `VelaUpdate`, `VelaWeb`, `VelaSession`,
+  `VelaFps`, `VelaCar`, `VelaSim`, `VelaPassAlert`, `VelaDot` (`setprop debug.vela.tune.dotLog 1`),
+  `VelaCookies` (`setprop debug.vela.tune.cookieLog 1`: each Google request's cookies by count,
+  bytes and name, never a value),
+  `VelaNavTrace` (`setprop debug.vela.tune.navTraceLog 1`: the arrow's progress and headings per
+  frame, for `scripts/mockdrive/lagcheck.py`).
 - The Android Auto desktop head unit shows Vela's car screens but skips the car's install
-  check. Book chapter 10 has the setup.
+  check. Book chapter 10 has the setup. Its console sends taps only; a pan or a pinch is injected
+  on Android Auto's display on the phone (`input -d`, `VELA_DISPLAY` for `two-finger.sh`).
 - Restore whatever a test changed on the phone.
 
 Checks to run before trusting a routing change: `core/nav/StepAudit`, then
 `NamingStudyTest.replayCapturedLines` (`-DvelaStudy=1`), then a few real trips on a phone with
-the step list read by hand. Probe tests that need a region file take `-DvelaObf=<folder>`.
+the step list read by hand. A change to naming from the tiles (`LineNamer`, `RoadNameTiles`)
+also runs `NamingStudyTest.tileStepCensus -DvelaCensus=<file>` before and after and diffs the two
+files: every step of the captured lines, both modes. `-DvelaOne=<file name>` adds each bend's
+inputs. A line with a `<name>.exits` beside it also has Google's exits from its reply. Probe tests that need a region file take `-DvelaObf=<folder>`.
 `RoadCenterTest.deskLine` (`-DvelaNudge=<file>`) nudges a captured line and writes it out for
 drawing.
+`WorldDrivesTest -DvelaWorld=1` drives the lines outside the US (`google_lines/world`) through
+the whole route building and a simulated drive and checks the country rules (SPEC 4.2, Checking a
+trip). It asks the FOSSGIS servers one request a second; faster, they refuse the machine.
+`DriveReplayTest -DvelaDrives=<folder> -DvelaDrivesOut=<folder>` (both outside the repo) replays every recorded drive against the accepted masked summaries (SPEC 4.10).
 
 Reading a shared trip (`SPEC.md` 4.10 has the line kinds): each route block's `RD` line says
-what made the steps (`source=`, `named=KofN`, then `Route.made`), the `K` notes say what the
-drive decided, and `S` lines are what the voice said. To see how a route in it would be named
-now, save its `RP` line as the only `.txt` in a folder and run
+what made the steps (`source=`, `named=KofN`, then `Route.made`), the `M` lines carry each step's
+lanes, lights and stop signs (`MU` lines update them), the `K` notes say what the drive decided
+and what was on screen, `S` lines are what the voice said (or, marked `(muted)`, would have said)
+and `C` lines what the turn cards showed. `C` lines name streets: print them masked.
+`N` lines are what the nav engine was handed and `RC` lines every route a router answered, with
+a `route answers` note per fetch; both hold positions, so read them through masked tools only.
+To try a rerouting change on a recorded wrong turn, replay the trip on a phone with
+`adb shell setprop debug.vela.tune.replayLive 1` (re-drive, SPEC 4.10).
+To see how a route in it would be named now, save its `RP` line as the only `.txt` in a folder
+and run
 `NamingStudyTest.replayCapturedLines -DvelaStudy=1 -DvelaOne=1 -DvelaLines=<folder>`.
 
 ## Where things are written down
