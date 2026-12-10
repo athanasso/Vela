@@ -74,8 +74,6 @@ data class WazePoliceAlert(
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = WazePoliceAlerts.isExpired(this, nowMs)
 }
 
-typealias WazeAlert = WazePoliceAlert
-
 @Serializable
 private data class WazeGeoRssResponse(
     val alerts: List<WazeRawAlert> = emptyList(),

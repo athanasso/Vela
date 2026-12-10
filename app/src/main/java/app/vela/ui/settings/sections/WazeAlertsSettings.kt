@@ -26,7 +26,6 @@ import app.vela.ui.settings.ToggleRow
  * - Master switch for live crowdsourced alerts
  * - Individual category filters (police, accidents, hazards, closures, jams)
  * - Navigation audio announcements
- * - Action to launch official Waze app for reporting
  */
 @Composable
 internal fun WazeAlertsSettingsScreen(

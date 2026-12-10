@@ -41,21 +41,16 @@ object WazeAlertsPrefs {
         hazardsWarnOn.value = p.getBoolean(KEY_HAZARDS_WARN, false)
         closuresWarnOn.value = p.getBoolean(KEY_CLOSURES_WARN, true)
         jamsWarnOn.value = p.getBoolean(KEY_JAMS_WARN, false)
-
-        // Sync legacy objects
-        syncLegacy(context)
     }
 
     fun setMaster(context: Context, value: Boolean) {
         masterOn.value = value
         prefs(context).edit().putBoolean(KEY_MASTER, value).apply()
-        syncLegacy(context)
     }
 
     fun setPolice(context: Context, value: Boolean) {
         policeOn.value = value
         prefs(context).edit().putBoolean(KEY_POLICE, value).apply()
-        syncLegacy(context)
     }
 
     fun setAccidents(context: Context, value: Boolean) {
@@ -81,7 +76,6 @@ object WazeAlertsPrefs {
     fun setPoliceWarn(context: Context, value: Boolean) {
         policeWarnOn.value = value
         prefs(context).edit().putBoolean(KEY_POLICE_WARN, value).apply()
-        syncLegacy(context)
     }
 
     fun setAccidentsWarn(context: Context, value: Boolean) {
@@ -113,17 +107,6 @@ object WazeAlertsPrefs {
         if (closuresOn.value) set.add(WazeAlertCategory.ROAD_CLOSED)
         if (jamsOn.value) set.add(WazeAlertCategory.JAM)
         return set
-    }
-
-    private fun syncLegacy(context: Context) {
-        val pOn = masterOn.value && policeOn.value
-        val pWarn = pOn && policeWarnOn.value
-        WazePolice.on.value = pOn
-        WazePoliceWarn.on.value = pWarn
-        prefs(context).edit()
-            .putBoolean(KEY_LEGACY_POLICE, pOn)
-            .putBoolean(KEY_LEGACY_POLICE_WARN, pWarn)
-            .apply()
     }
 
     private fun prefs(c: Context) = c.getSharedPreferences("vela_settings", Context.MODE_PRIVATE)

@@ -138,7 +138,7 @@
     <string name="settings_waze_alerts_title">Waze crowd alerts</string>
     <string name="settings_waze_alerts_subtitle">Police, accidents, road hazards and traffic</string>
     <string name="settings_waze_alerts_master">Live Waze alerts</string>
-    <string name="settings_waze_alerts_master_hint">Crowdsourced reports from Waze drivers. Off by default.</string>
+    <string name="settings_waze_alerts_master_hint">Crowdsourced reports from Waze drivers. On by default.</string>
     <string name="settings_waze_categories_group">Alert categories to display</string>
     <string name="settings_waze_police">Police reports</string>
     <string name="settings_waze_police_hint">Live police presence and speed traps reported by drivers on Waze.</string>
@@ -201,10 +201,8 @@
     <string name="camera_badge_police">Police report marker</string>
     <string name="waze_badge_accident">Accident marker</string>
     <string name="waze_badge_hazard">Road hazard marker</string>
-    <string name="waze_badge_pothole">Pothole marker</string>
     <string name="waze_badge_closure">Road closure marker</string>
     <string name="waze_badge_jam">Traffic jam marker</string>
-    <string name="map_waze_police_toggle">Police reports</string>
     <string name="map_waze_alerts_toggle">Waze alerts</string>
     <string name="police_title">Police</string>
     <string name="police_title_hidden">Police (Hidden)</string>
@@ -228,9 +226,6 @@
     <string name="jam_category">Waze traffic jam</string>
     <string name="police_users_reported_one">Reported by 1 user</string>
     <string name="police_users_reported_many">Reported by %d users</string>
-    <string name="police_confirmations_one">1 confirmation</string>
-    <string name="police_confirmations_many">%d confirmations</string>
-    <string name="police_unconfirmed">Unconfirmed</string>
     <string name="police_just_now">Just now</string>
     <string name="police_min_ago">%d min ago</string>
     <string name="police_hours_ago">%d hr ago</string>
@@ -258,10 +253,6 @@
     <plurals name="dir_cameras_on_route">
         <item quantity="one">%1$d camera on this route</item>
         <item quantity="other">%1$d cameras on this route</item>
-    </plurals>
-    <plurals name="dir_police_on_route">
-        <item quantity="one">%1$d police report on this route</item>
-        <item quantity="other">%1$d police reports on this route</item>
     </plurals>
     <plurals name="dir_waze_police_short">
         <item quantity="one">%1$d police</item>

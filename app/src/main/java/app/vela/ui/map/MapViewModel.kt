@@ -9756,8 +9756,6 @@ class MapViewModel @Inject constructor(
         }
     }
 
-    fun onPoliceAlertTap(alert: app.vela.core.data.WazePoliceAlert) = onWazeAlertTap(alert)
-
     /** A tapped crowdsourced alert from Waze: opens a compact sheet showing
      *  subtype, how long ago it was reported, user confirmation count, and location. */
     fun onWazeAlertTap(alert: app.vela.core.data.WazePoliceAlert) {

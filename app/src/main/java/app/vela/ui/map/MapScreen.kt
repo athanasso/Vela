@@ -4269,7 +4269,7 @@ private fun MapSurface(
         flockCameras = state.flockCameras,
         speedCameras = state.speedCameras,
         wazePolice = state.wazePolice,
-        onPoliceAlertTap = vm::onPoliceAlertTap,
+        onPoliceAlertTap = vm::onWazeAlertTap,
         // Hide the tapped stop's own badge while it is selected - the red selected-place pin
         // drops at the same coordinate and the two bus glyphs stacked read as a glitch
         // (user 2026-07-13). Structural list equality keeps the identity gate quiet.
