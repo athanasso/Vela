@@ -68,7 +68,7 @@ GrapheneOS and other ROMs with no GMS. License GPLv3. Distribution is F-Droid an
 | Traffic layer; satellite past Esri's imagery (z17 to z19 outside towns) | Google raster tiles, both off by default | Yes | No |
 | Traffic controls (lights, stops, crossings, humps) | Per-region road-features bake, Overpass only where no region exists | No | Yes |
 | Surveillance and speed cameras | Bundled and hosted DeFlock dataset; OSM speed cameras | No | Yes |
-| Road alerts (police, accidents, hazards, closures, jams) | Waze live map alerts (`georss`), off by default | No | No |
+| Road alerts (police, accidents, hazards, closures, jams) | Waze live map alerts (`georss`, hidden WebView + reCAPTCHA Enterprise token, OkHttp fallback), map display on by default | No | No |
 | Fuel prices on gas stations | US: Google's search reply. UK: the government's Fuel Finder, trimmed and hosted on the `fuel-gb` release (5.8) | US: in the search. UK: no | UK: the last file downloaded |
 | Bridge openings (Netherlands) | NDW open data, `planningsfeed_brugopeningen` | No | No |
 | Transit boards and stop icons | Transitous (open GTFS + GTFS-Realtime); a Google-listed stop Transitous does not cover falls back to the stop's Google page | Only as the fallback | Last board seen, cached areas |
@@ -569,8 +569,9 @@ Not reachable without a key or a login. Each was probed and settled:
 - The `listentitiesreviews` RPC. It answers 404. Its template stays in calibration
   (`reviewsEndpoint`, `reviewsPb`) and nothing sends it.
 - Review "helpful" counts, which are zero for logged-out sessions.
-- EV charger detail beyond the type marker, the recently-opened badge, and live incidents
-  (Google serves binary vector tiles; Waze's feed is reCAPTCHA-gated).
+- EV charger detail beyond the type marker, the recently-opened badge, and Google's own live incidents
+  (Google serves binary vector tiles; live crowdsourced incidents instead come from Waze's live-map
+  GeoRSS feed via `WebWazePoliceFetcher`).
 - A full session's review feed from a native request (3.7).
 
 ### 3.5 Shared-list import
@@ -5074,10 +5075,21 @@ since a cluster's centroid sits in the junction's middle. The corridor fetch is 
   is ignored: the feed keeps some that were never closed. The alert is the card for 6 s, the voice
   (a chime in Alerts only, like the camera alerts) and a car toast. A recorded-trip replay asks
   nothing.
-- Crowdsourced road alerts (`WazePoliceAlerts`, off by default, pref `waze_alerts_master`): viewport queries target
-  `https://www.waze.com/live-map/api/georss` with bounding box coordinates and regional `env` (`il`, `na`, `row`).
-  Alerts cover police, accidents, road hazards, closures, and traffic jams. A zoom floor of z11.0 avoids Waze's ~200 alert response cap.
-  During an active drive, `fetchAlongCorridor` queries along the polyline corridor. Spoken warnings trigger once per report.
+- Crowdsourced road alerts (`WazePoliceAlerts` + `WebWazePoliceFetcher`, on by default, pref `waze_alerts_master_on`):
+  viewport queries target `https://www.waze.com/live-map/api/georss` with bounding box coordinates and
+  regional `env` (`il`, `na`, `row`) via a hidden Chromium WebView executing reCAPTCHA Enterprise
+  (`X-Recaptcha-Token`, 30 s box cache, HTTP 403 session reset, optional local companion bridge on
+  `127.0.0.1:8765/georss`, and OkHttp fallback). Alerts cover police (splitting camera subtypes),
+  accidents, road hazards (including weather, construction, and dedicated pothole matching), road
+  closures, and traffic jams (preserving jam `line` geometry for severity-colored road polylines).
+  Disabled when `GoogleFree` is on. A zoom floor of `MIN_ZOOM` (z7.0 browsing, z6.0 with an active
+  route) avoids Waze's ~200 alert response cap. `MapViewModel` polls every 45 s while foregrounded
+  or navigating and prunes expired reports (`isExpired`), `VelaMapView` declutters same-category
+  badges within 45 m (`MapDeclutter`) and gives rendered badges tap priority, and `WazePoliceAlerts.summarizeAlongRoute`
+  feeds per-category counts (`WazeRouteAlertCounts`) into the route chooser. During an active drive,
+  `NavController` refreshes the route corridor every 60 s (`ROUTE_POLICE_REFRESH_MS`), projects alerts
+  onto `RouteBar`, forwards `CarBridge.wazePolice` to `CarMapRenderer` (drawn from zoom 10+), and speaks
+  each category/subtype warning once per report (`closuresWarnOn` default on; other voice toggles default off).
 - Alert trigger distances (`AlertDistancePrefs`): navigation alert timing defaults to speed times 12 s
   clamped to 150–600 m ("Dynamic"), or a user-selected fixed lead in meters (200, 300, 500, 750, 1000, 1500 m,
   or custom 50–3000 m), with per-alert overrides for speed cameras, plate cameras, police, accidents, hazards,
@@ -9699,9 +9711,11 @@ or last chip scrolls the row all the way to that end.
   Congestion is painted on the track by level; a light and a stop sign are the map's own
   bitmaps (`trafficLightBitmap`, `stopSignBitmap`) on the track, `MINI` (16 dp) tall; cameras,
   crossings and humps are `BADGE` (26 dp) discs beside it with their glyphs (issue #828). A
-  speed limit drop (`Mark.LIMIT_DROP`, the top merge priority) is the new limit's sign at badge
+  speed limit drop (`Mark.LIMIT_DROP`, priority 5) is the new limit's sign at badge
   size: a black-edged rectangle in the US, a red-ring disc elsewhere (4.7, the speed box), the
-  number sized in dp.
+  number sized in dp. Live Waze alerts within 60 m of the route render with their own Waze badges
+  and outrank static road furniture in cluster merges (`Mark.JAM` 6, `HAZARD` 7, `POLICE` 8,
+  `ACCIDENT` 9, `CLOSURE` 10).
 - Search along the route is a page (`NavSearchChips`): the whole screen in portrait, the left
   column over a dimmed map in landscape, where a tap on the dimmed part closes it. It has a
   search field, `QuickCategories.forDrive()` as tiles three to a row with fuel and charging

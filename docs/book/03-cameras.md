@@ -16,8 +16,11 @@ Settings > Navigation > Cameras has the switches. All but the first are off by d
   cameras builds routes on the streets beside the cameras.
 - Plate camera heads-up shows a card. Say when a plate camera is ahead says "License plate
   camera ahead", or "cameras" for a group.
-- Police reports: blue badges for live police alerts from Waze. Under it, Warn me out loud
-  announces "Police reported ahead" while navigating.
+- Waze crowd alerts (Settings > Waze crowd alerts, map display on by default): live badges for
+  police (and camera subtypes), accidents, road hazards (with dedicated pothole icon), road closures,
+  and traffic jams (plus severity-colored jam polylines on the map), per-category summaries on candidate
+  routes, matching badges on the road-ahead bar and Android Auto, and per-category spoken warnings
+  (road closures on by default; police, accidents, hazards, and jams off by default).
 
 A route that leads for its count says "Passes 2 fewer cameras than the fastest route", and the
 alternates pane tags the route with the fewest. The Cameras chip in the route pickers' Avoid row
@@ -49,9 +52,12 @@ or a 5xx), none is asked for a minute, so a refusing server is not asked again o
 remote settings can replace the servers, change that minute or turn Overpass off
 ([SPEC 11](../../SPEC.md#community-services)).
 
-Police reports come from Waze's live map alerts API (`/live-map/api/georss`), filtering strictly
-for active police reports in the view or along the route corridor. Because Waze caps responses at
-around 200 alerts per query, the layer is enabled from zoom 11.
+Waze crowd alerts come from Waze's live map alerts API (`/live-map/api/georss`) via a hidden WebView
+session with reCAPTCHA Enterprise (`WebWazePoliceFetcher`, with local bridge fast path and OkHttp
+fallback), covering police, accidents, hazards, closures, and traffic jams in the view (polled every
+45 s while visible or navigating) or along the active route corridor (refreshed every 60 s). Because
+Waze caps responses at around 200 alerts per query, the browse map draws from zoom 7 (zoom 6 when a
+route is active) and declutters same-category badges within 45 m.
 
 Plate camera counts and alerts make no request. Each try of the side-street pass is a full
 directions request to the open router and to Google, so it is off by default and capped at six

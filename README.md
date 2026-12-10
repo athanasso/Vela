@@ -175,9 +175,12 @@ repository are published as a searchable site at
   weekly.
 - **Road alerts and speed cameras.** Fixed speed cameras from OpenStreetMap,
   surveillance cameras (Flock ALPR), and live crowdsourced alerts from Waze
-  (police, accidents, road hazards, closures, jams) with spoken heads-up warnings.
-  Customizable warning trigger distances in meters (dynamic speed-scaled,
-  200–1500 m, or custom). Off by default in Settings → Road alerts.
+  (police, accidents, road hazards and potholes, closures, and traffic jams with
+  severity-colored road lines) across the map, route picker, road-ahead bar, and
+  Android Auto, with spoken heads-up warnings and customizable trigger distances
+  in meters (dynamic speed-scaled, 200–1500 m, or custom) in Settings → Waze
+  crowd alerts (map display on by default; closure voice warnings on by default,
+  other spoken categories off by default).
 - **Vela Voice.** Spoken directions from a neural voice that runs on the phone,
   and a mic that transcribes your search on the phone too. Nothing you say goes
   to a speech service.
