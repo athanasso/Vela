@@ -63,6 +63,7 @@ data class WazePoliceAlert(
     val confidence: Int = 0,
     val nThumbsUp: Int = 0,
     val pubMillis: Long = 0L,
+    val line: List<LatLng> = emptyList(),
 ) {
     fun category(): WazeAlertCategory = WazeAlertCategory.fromType(type)
     fun isCamera(): Boolean = WazeAlertCategory.isCamera(type, subtype)
@@ -269,6 +270,11 @@ object WazePoliceAlerts {
                     j.updateMillis > 0L -> j.updateMillis
                     else -> now
                 }
+                val jamLine = j.line.mapNotNull { lpt ->
+                    val ly = lpt.y
+                    val lx = lpt.x
+                    if (ly != null && lx != null) LatLng(ly, lx) else null
+                }
                 val alert = WazePoliceAlert(
                     id = jamId,
                     loc = LatLng(lat, lng),
@@ -279,6 +285,7 @@ object WazePoliceAlerts {
                     reliability = j.level,
                     confidence = j.level,
                     pubMillis = pub,
+                    line = jamLine,
                 )
                 if (alert.isExpired(now)) return@mapNotNull null
                 alert
@@ -390,4 +397,48 @@ object WazePoliceAlerts {
         val cum = RouteProjection.cumulative(poly)
         return RouteProjection.alongMeters(poly, cum, pt, maxDistanceM) != null
     }
+
+    /** Per-category Waze alert counts along a candidate route. */
+    fun summarizeAlongRoute(
+        alerts: List<WazePoliceAlert>,
+        polyline: List<LatLng>,
+        maxOffRouteM: Double = 60.0,
+    ): WazeRouteAlertCounts {
+        if (alerts.isEmpty() || polyline.size < 2) return WazeRouteAlertCounts()
+        val cum = RouteProjection.cumulative(polyline)
+        var police = 0
+        var accidents = 0
+        var hazards = 0
+        var closures = 0
+        var jams = 0
+        for (alert in alerts) {
+            if (RouteProjection.alongMeters(polyline, cum, alert.loc, maxOffRouteM) == null) continue
+            when (alert.category()) {
+                WazeAlertCategory.POLICE -> police++
+                WazeAlertCategory.ACCIDENT -> accidents++
+                WazeAlertCategory.HAZARD -> hazards++
+                WazeAlertCategory.ROAD_CLOSED -> closures++
+                WazeAlertCategory.JAM -> jams++
+                WazeAlertCategory.OTHER -> hazards++
+            }
+        }
+        return WazeRouteAlertCounts(
+            police = police,
+            accidents = accidents,
+            hazards = hazards,
+            closures = closures,
+            jams = jams,
+        )
+    }
+}
+
+data class WazeRouteAlertCounts(
+    val police: Int = 0,
+    val accidents: Int = 0,
+    val hazards: Int = 0,
+    val closures: Int = 0,
+    val jams: Int = 0,
+) {
+    val total: Int get() = police + accidents + hazards + closures + jams
+    val isEmpty: Boolean get() = total == 0
 }

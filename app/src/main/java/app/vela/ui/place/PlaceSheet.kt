@@ -1616,7 +1616,7 @@ fun DirectionsPanel(
     routes: List<Route>,
     activeRoute: Route?,
     flockOnRoute: List<Int> = emptyList(),
-    policeOnRoute: List<Int> = emptyList(),
+    wazeOnRoute: List<app.vela.core.data.WazeRouteAlertCounts> = emptyList(),
     transit: List<TransitItinerary>,
     transitLoading: Boolean,
     modeEtas: Map<TravelMode, String> = emptyMap(),
@@ -2003,7 +2003,7 @@ fun DirectionsPanel(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         routes.forEachIndexed { i, r ->
                             val selected = r === activeRoute || (activeRoute == null && i == 0)
-                            RouteOption(r, selected, fastestEtaSeconds = fastestEta, isFastest = i == fastestIdx, dark = dark, ink = ink, dim = dim, flockCount = flockOnRoute.getOrElse(i) { 0 }, policeCount = policeOnRoute.getOrElse(i) { 0 }) { onSelectRoute(i) }
+                            RouteOption(r, selected, fastestEtaSeconds = fastestEta, isFastest = i == fastestIdx, dark = dark, ink = ink, dim = dim, flockCount = flockOnRoute.getOrElse(i) { 0 }, wazeCounts = wazeOnRoute.getOrNull(i)) { onSelectRoute(i) }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -2318,7 +2318,7 @@ private fun PickerDialog(onConfirm: () -> Unit, onDismiss: () -> Unit, content: 
  *  via, highlighted when it's the active one. The fastest carries a "Fastest" tag; each slower
  *  alternate shows how much longer it is ("+5 min") so the choice is legible at a glance. */
 @Composable
-private fun RouteOption(r: Route, selected: Boolean, fastestEtaSeconds: Double, isFastest: Boolean, dark: Boolean, ink: Color, dim: Color, flockCount: Int = 0, policeCount: Int = 0, onClick: () -> Unit) {
+private fun RouteOption(r: Route, selected: Boolean, fastestEtaSeconds: Double, isFastest: Boolean, dark: Boolean, ink: Color, dim: Color, flockCount: Int = 0, wazeCounts: app.vela.core.data.WazeRouteAlertCounts? = null, onClick: () -> Unit) {
     val etaSeconds = r.durationInTrafficSeconds ?: r.durationSeconds
     val eta = formatDuration(etaSeconds)
     val etaColor = trafficEtaColor(r) ?: ink
@@ -2396,17 +2396,9 @@ private fun RouteOption(r: Route, selected: Boolean, fastestEtaSeconds: Double, 
                     )
                 }
             }
-            if (policeCount > 0) {
+            if (wazeCounts != null && !wazeCounts.isEmpty) {
                 Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    app.vela.ui.PoliceBadge(modifier = Modifier.size(14.dp))
-                    Text(
-                        pluralStringResource(R.plurals.dir_police_on_route, policeCount, policeCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF1877F2),
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
+                app.vela.ui.WazeRouteAlertSummary(wazeCounts, badgeSize = 14.dp, compact = true)
             }
         }
         if (selected) Icon(Sym.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)

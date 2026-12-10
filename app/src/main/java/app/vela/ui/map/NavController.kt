@@ -628,7 +628,7 @@ internal class NavController(
                 // still shows the route), so the explicit end is where it clears - Ending a
                 // drive used to leave the blue line drawn on the bare map (user 2026-07-14).
                 activeRoute = null, routes = emptyList(), directionsOpen = false,
-                directionsWaypoints = emptyList(), flockOnRoute = emptyList(), policeOnRoute = emptyList(),
+                directionsWaypoints = emptyList(), flockOnRoute = emptyList(), wazeOnRoute = emptyList(),
                 // The next drive starts a fresh dictionary: an obf route brings its roads' Latin
                 // aliases with it and the nav tiles add the rest as they load (issue #184).
                 roadNameLatin = emptyMap(),
@@ -1102,7 +1102,19 @@ internal class NavController(
                     }
                     for (p in policeAlerts) {
                         val m = app.vela.core.nav.RouteBar.alongMeters(poly, cum, p.loc, 60.0) ?: continue
-                        add(app.vela.core.nav.RouteBar.Mark.POLICE to m)
+                        val mark = if (p.isCamera()) {
+                            app.vela.core.nav.RouteBar.Mark.CAMERA
+                        } else {
+                            when (p.category()) {
+                                app.vela.core.data.WazeAlertCategory.ACCIDENT -> app.vela.core.nav.RouteBar.Mark.ACCIDENT
+                                app.vela.core.data.WazeAlertCategory.HAZARD -> app.vela.core.nav.RouteBar.Mark.HAZARD
+                                app.vela.core.data.WazeAlertCategory.ROAD_CLOSED -> app.vela.core.nav.RouteBar.Mark.CLOSURE
+                                app.vela.core.data.WazeAlertCategory.JAM -> app.vela.core.nav.RouteBar.Mark.JAM
+                                app.vela.core.data.WazeAlertCategory.POLICE,
+                                app.vela.core.data.WazeAlertCategory.OTHER -> app.vela.core.nav.RouteBar.Mark.POLICE
+                            }
+                        }
+                        add(mark to m)
                     }
                 }
                 withContext(Dispatchers.Main) {
@@ -1196,7 +1208,7 @@ internal class NavController(
     private var routeWazeAlertsList: List<app.vela.core.data.WazePoliceAlert> = emptyList()
     // Fix 3: track last corridor fetch time for periodic refresh.
     private var routePoliceLastFetchMs: Long = 0L
-    private val ROUTE_POLICE_REFRESH_MS = 5 * 60 * 1000L
+    private val ROUTE_POLICE_REFRESH_MS = 60_000L
 
     /** Corridor fetch of Waze reports per driven route, refreshed every 5 min to pick up new/expired alerts. */
     private fun refreshRouteWazePolice(route: app.vela.core.model.Route) {
@@ -1230,6 +1242,13 @@ internal class NavController(
     }
 
     private suspend fun fetchAndProjectRoutePolice(key: String, poly: List<app.vela.core.model.LatLng>) {
+        val allowed = app.vela.ui.WazeAlertsPrefs.enabledCategories()
+        if (app.vela.ui.GoogleFree.on.value || allowed.isEmpty()) {
+            routePoliceMeters = emptyList()
+            routeWazeAlertsList = emptyList()
+            app.vela.car.CarBridge.wazePolice.value = emptyList()
+            return
+        }
         val alerts = withContext(Dispatchers.IO) {
             runCatching {
                 val degPad = (250.0 / 111_000.0) * 1.5
@@ -1237,7 +1256,8 @@ internal class NavController(
                 val n = poly.maxOf { it.lat } + degPad
                 val w = poly.minOf { it.lng } - degPad
                 val e = poly.maxOf { it.lng } + degPad
-                webWazePolice?.fetchAlerts(s, w, n, e) ?: app.vela.core.data.WazePoliceAlerts.fetchAlongCorridor(http, poly)
+                webWazePolice?.fetchAlerts(s, w, n, e)
+                    ?: app.vela.core.data.WazePoliceAlerts.fetchAlongCorridor(http, poly)?.filter { it.category() in allowed }
             }.getOrNull()
         } ?: run {
             android.util.Log.i("VelaWazePolice", "route corridor waze fetch FAILED")
@@ -1257,12 +1277,12 @@ internal class NavController(
             routeWazeAlertsList = grouped.mapNotNull { g ->
                 projected.minByOrNull { kotlin.math.abs(it.first - g.atM) }?.second
             }
-            app.vela.car.CarBridge.wazePolice.value = alerts.map { it.loc }
+            app.vela.car.CarBridge.wazePolice.value = alerts
             val nowMs = System.currentTimeMillis()
             _state.update { s ->
-                val combined = (s.wazePolice + alerts)
+                val combined = (alerts + s.wazePolice)
                     .distinctBy { it.id }
-                    .filter { !it.isExpired(nowMs) }
+                    .filter { !it.isExpired(nowMs) && it.category() in allowed }
                     .take(600)
                 s.copy(wazePolice = combined)
             }

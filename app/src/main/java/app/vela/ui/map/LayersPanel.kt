@@ -78,7 +78,7 @@ internal fun BoxScope.LayersCorner(vm: MapViewModel, landscapeChrome: Boolean, d
     var open by remember { mutableStateOf(false) }
     // The button takes the accent while something beyond the default map is on. 3D buildings are
     // on by default, so they do not count.
-    val anyLayerOn = SatelliteLayer.on.value || Traffic.on.value || TransitLayer.on.value || Topography.on.value || app.vela.ui.WazePolice.on.value
+    val anyLayerOn = SatelliteLayer.on.value || Traffic.on.value || TransitLayer.on.value || Topography.on.value || app.vela.ui.WazeAlertsPrefs.masterOn.value
     Box(
         modifier = Modifier
             .align(Alignment.TopEnd)

@@ -165,7 +165,7 @@ class WebWazePoliceFetcher @Inject constructor(
                                 try {
                                     var tour = document.querySelector('.waze-tour-tooltip__root button');
                                     if (tour) tour.click();
-                                    var b = Array.from(document.querySelectorAll('button, a, div')).find(function(el) {
+                                    var b = Array.from(document.querySelectorAll('button, a, [role="button"]')).find(function(el) {
                                         return el.innerText && (el.innerText.includes('understand') || el.innerText.includes('Κατάλαβα') || el.innerText.includes('Accept') || el.innerText.includes('Got it'));
                                     });
                                     if (b) b.click();
@@ -229,7 +229,7 @@ class WebWazePoliceFetcher @Inject constructor(
             val outside = cachedAlerts.filter {
                 (it.loc.lat < south || it.loc.lat > north || it.loc.lng < west || it.loc.lng > east) && !it.isExpired(nowMs)
             }
-            cachedAlerts = (outside + bridgeAlerts)
+            cachedAlerts = (bridgeAlerts + outside)
                 .distinctBy { it.id }
                 .filter { !it.isExpired(nowMs) }
                 .take(600)
@@ -268,14 +268,16 @@ class WebWazePoliceFetcher @Inject constructor(
                     try { window.VelaBridge.log(m); } catch(e) {}
                     try { console.info('[VelaWaze] ' + m); } catch(e) {}
                 }
-                // Fix 6: reuse cached token within the same Waze session to skip polling loop.
+                // Reuse cached token only while wall-clock age < 90s (Android WebView pauses setTimeout in background).
                 function getToken() {
                     return new Promise(function(resolve) {
-                        if (window._velaToken) {
+                        if (window._velaToken && window._velaTokenAt && (Date.now() - window._velaTokenAt) < 90000) {
                             log('reusing cached token, len=' + window._velaToken.length);
                             resolve(window._velaToken);
                             return;
                         }
+                        window._velaToken = null;
+                        window._velaTokenAt = 0;
                         var tries = 0;
                         function poll() {
                             var g = window.grecaptcha;
@@ -287,8 +289,7 @@ class WebWazePoliceFetcher @Inject constructor(
                                             .then(function(t) {
                                                 log('token obtained, len=' + (t ? t.length : 0));
                                                 window._velaToken = t;
-                                                // Tokens expire after ~2 min; clear early to force refresh.
-                                                setTimeout(function() { window._velaToken = null; }, 90000);
+                                                window._velaTokenAt = Date.now();
                                                 resolve(t);
                                             })
                                             .catch(function(err) {
@@ -338,6 +339,7 @@ class WebWazePoliceFetcher @Inject constructor(
                     log('HTTP ' + r.status);
                     if (r.status === 403) {
                         window._velaToken = null;
+                        window._velaTokenAt = 0;
                         try { window.VelaBridge.onHttpError(403); } catch(e) {}
                     }
                     return r.text().then(function(t) {
@@ -380,7 +382,7 @@ class WebWazePoliceFetcher @Inject constructor(
             val outside = cachedAlerts.filter {
                 (it.loc.lat < south || it.loc.lat > north || it.loc.lng < west || it.loc.lng > east) && !it.isExpired(nowMs)
             }
-            cachedAlerts = (outside + alerts)
+            cachedAlerts = (alerts + outside)
                 .distinctBy { it.id }
                 .filter { !it.isExpired(nowMs) }
                 .take(600)

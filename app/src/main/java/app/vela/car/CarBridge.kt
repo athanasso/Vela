@@ -1,6 +1,7 @@
 package app.vela.car
 
 import app.vela.core.data.TrafficControl
+import app.vela.core.data.WazePoliceAlert
 import app.vela.core.model.LatLng
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,8 +22,8 @@ object CarBridge {
     val controls = MutableStateFlow<List<TrafficControl>>(emptyList())
     /** Fixed speed cameras along the driven route. */
     val speedCameras = MutableStateFlow<List<LatLng>>(emptyList())
-    /** Waze police reports along the driven route. */
-    val wazePolice = MutableStateFlow<List<LatLng>>(emptyList())
+    /** Waze alerts along the driven route. */
+    val wazePolice = MutableStateFlow<List<WazePoliceAlert>>(emptyList())
 
     fun clear() { controls.value = emptyList(); speedCameras.value = emptyList(); wazePolice.value = emptyList() }
 }

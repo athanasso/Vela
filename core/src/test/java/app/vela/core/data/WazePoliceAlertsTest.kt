@@ -201,6 +201,33 @@ class WazePoliceAlertsTest {
         assertEquals("Siggrou", jam.street)
         assertEquals(37.96, jam.loc.lat, 1e-4)
         assertEquals(23.72, jam.loc.lng, 1e-4)
+        assertEquals(2, jam.line.size)
+        assertEquals(37.95, jam.line[0].lat, 1e-4)
+        assertEquals(23.71, jam.line[0].lng, 1e-4)
+    }
+
+    @Test
+    fun `summarizeAlongRoute counts distinct alert categories on route`() {
+        val poly = listOf(
+            LatLng(38.5449, -121.7405),
+            LatLng(38.5449, -121.7200),
+            LatLng(38.5449, -121.7000),
+        )
+        val alerts = listOf(
+            WazePoliceAlert(id = "p1", loc = LatLng(38.5449, -121.7350), type = "POLICE"),
+            WazePoliceAlert(id = "a1", loc = LatLng(38.5449, -121.7300), type = "ACCIDENT"),
+            WazePoliceAlert(id = "h1", loc = LatLng(38.5449, -121.7250), type = "HAZARD"),
+            WazePoliceAlert(id = "c1", loc = LatLng(38.5449, -121.7150), type = "ROAD_CLOSED"),
+            WazePoliceAlert(id = "j1", loc = LatLng(38.5449, -121.7100), type = "JAM"),
+            WazePoliceAlert(id = "off", loc = LatLng(38.5600, -121.7200), type = "ACCIDENT"),
+        )
+        val counts = WazePoliceAlerts.summarizeAlongRoute(alerts, poly, maxOffRouteM = 60.0)
+        assertEquals(1, counts.police)
+        assertEquals(1, counts.accidents)
+        assertEquals(1, counts.hazards)
+        assertEquals(1, counts.closures)
+        assertEquals(1, counts.jams)
+        assertEquals(5, counts.total)
     }
 
     @Test

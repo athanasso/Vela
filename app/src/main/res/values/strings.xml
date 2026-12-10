@@ -263,6 +263,26 @@
         <item quantity="one">%1$d police report on this route</item>
         <item quantity="other">%1$d police reports on this route</item>
     </plurals>
+    <plurals name="dir_waze_police_short">
+        <item quantity="one">%1$d police</item>
+        <item quantity="other">%1$d police</item>
+    </plurals>
+    <plurals name="dir_waze_accidents_short">
+        <item quantity="one">%1$d accident</item>
+        <item quantity="other">%1$d accidents</item>
+    </plurals>
+    <plurals name="dir_waze_hazards_short">
+        <item quantity="one">%1$d hazard</item>
+        <item quantity="other">%1$d hazards</item>
+    </plurals>
+    <plurals name="dir_waze_closures_short">
+        <item quantity="one">%1$d closure</item>
+        <item quantity="other">%1$d closures</item>
+    </plurals>
+    <plurals name="dir_waze_jams_short">
+        <item quantity="one">%1$d jam</item>
+        <item quantity="other">%1$d jams</item>
+    </plurals>
 
     <string name="settings_read_all_reviews">“Read all reviews” button</string>
     <string name="settings_read_all_reviews_hint">Adds a “Read all reviews” button that opens Google\'s full reviews page inside the app, with every review. Off = Vela\'s own review list only.</string>

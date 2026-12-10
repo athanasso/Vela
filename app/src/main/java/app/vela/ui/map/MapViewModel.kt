@@ -234,8 +234,8 @@ data class MapUiState(
     // ALPR/Flock cameras counted near each route option (index-aligned with `routes`), for the route
     // picker's opt-in "passes N cameras" badge. Empty when the alert is off or not yet computed.
     val flockOnRoute: List<Int> = emptyList(),
-    // Crowdsourced police reports counted along each route option for the route picker indicator.
-    val policeOnRoute: List<Int> = emptyList(),
+    // Crowdsourced Waze alerts counted along each route option for the route picker indicator.
+    val wazeOnRoute: List<app.vela.core.data.WazeRouteAlertCounts> = emptyList(),
     // Drive nav, "tap places while driving": the place a tap offered as a stop, waiting for the
     // confirm. Never acts on the first tap - a stray touch must not change the drive.
     val navTapCandidate: Place? = null,
@@ -656,6 +656,25 @@ class MapViewModel @Inject constructor(
                             ", ${s.activeRoute?.trafficSpans?.size ?: 0} congestion stretches, source ${s.activeRoute?.source?.name}",
                     )
                 }
+            }
+        }
+        // Real-time Waze polling loop: keeps live alerts fresh every 45 s while visible or navigating,
+        // and prunes expired alerts on every tick even when the camera stays stationary.
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(45_000L)
+                if (!app.vela.ui.AppVisibility.foreground.value && !_state.value.navigating) continue
+                val allowed = app.vela.ui.WazeAlertsPrefs.enabledCategories()
+                if (app.vela.ui.GoogleFree.on.value || allowed.isEmpty()) {
+                    if (_state.value.wazePolice.isNotEmpty()) _state.update { it.copy(wazePolice = emptyList()) }
+                    continue
+                }
+                val nowMs = System.currentTimeMillis()
+                _state.update { st ->
+                    val pruned = st.wazePolice.filter { !it.isExpired(nowMs) && it.category() in allowed }
+                    if (pruned.size == st.wazePolice.size) st else st.copy(wazePolice = pruned)
+                }
+                lastFlockViewport?.let { refreshWazePolice(it[0], it[1], it[2], it[3], it[4], force = true) }
             }
         }
         viewModelScope.launch { app.vela.ui.AppVisibility.foreground.collect { app.vela.diag.TripNote.add(if (it) "app: on screen" else "app: off screen") } }
@@ -6604,7 +6623,7 @@ class MapViewModel @Inject constructor(
                         routes = routes,
                         activeRoute = routes.firstOrNull(),
                         flockOnRoute = emptyList(), // recomputed below when the alert's on
-                        policeOnRoute = emptyList(),
+                        wazeOnRoute = emptyList(),
                         transit = emptyList(), transitLoading = false,
                         status = if (routes.isEmpty()) appContext.getString(R.string.mapvm_no_mode_route_found, mode.name.lowercase()) else null,
                     )
@@ -6900,7 +6919,7 @@ class MapViewModel @Inject constructor(
                         it.copy(
                             routes = order.map { i -> cur[i] },
                             flockOnRoute = order.map { i -> counts[i] },
-                            policeOnRoute = if (it.policeOnRoute.size == cur.size) order.map { i -> it.policeOnRoute[i] } else it.policeOnRoute,
+                            wazeOnRoute = if (it.wazeOnRoute.size == cur.size) order.map { i -> it.wazeOnRoute[i] } else it.wazeOnRoute,
                         )
                     }
                     selectRoute(0)
@@ -9644,20 +9663,61 @@ class MapViewModel @Inject constructor(
         wazePoliceBox = null
         wazePoliceFetchRealtime = 0L
         webWazePolice.invalidateCache()
-        if (app.vela.ui.WazeAlertsPrefs.masterOn.value) {
+        if (app.vela.ui.WazeAlertsPrefs.masterOn.value && !app.vela.ui.GoogleFree.on.value) {
             webWazePolice.warmUp()
         }
-        lastFlockViewport?.let { refreshWazePolice(it[0], it[1], it[2], it[3], it[4]) }
+        lastFlockViewport?.let { refreshWazePolice(it[0], it[1], it[2], it[3], it[4], force = true) }
         if (_state.value.routes.isNotEmpty()) {
             refreshPoliceOnRoute(_state.value.routes)
         }
     }
 
+    private suspend fun fetchWazeAlertsFiltered(
+        s: Double,
+        w: Double,
+        n: Double,
+        e: Double,
+        allowed: Set<app.vela.core.data.WazeAlertCategory>,
+    ): List<app.vela.core.data.WazePoliceAlert>? = withContext(Dispatchers.IO) {
+        runCatching {
+            webWazePolice.fetchAlerts(s, w, n, e)
+                ?: app.vela.core.data.WazePoliceAlerts.fetchInBox(http, s, w, n, e)?.filter { it.category() in allowed }
+        }.getOrNull()
+    }
+
+    private fun mergeWazeAlerts(
+        existing: List<app.vela.core.data.WazePoliceAlert>,
+        incoming: List<app.vela.core.data.WazePoliceAlert>,
+        s: Double,
+        w: Double,
+        n: Double,
+        e: Double,
+        allowed: Set<app.vela.core.data.WazeAlertCategory>,
+        nowMs: Long,
+    ): List<app.vela.core.data.WazePoliceAlert> {
+        val outside = existing.filter {
+            (it.loc.lat < s || it.loc.lat > n || it.loc.lng < w || it.loc.lng > e) &&
+                !it.isExpired(nowMs) && it.category() in allowed
+        }
+        return (incoming + outside)
+            .distinctBy { it.id }
+            .filter { !it.isExpired(nowMs) && it.category() in allowed }
+            .take(600)
+    }
+
     /** Live crowdsourced alerts from Waze GeoRSS API. Opt-in layer,
      *  gated to z >= 7.0 so wide overviews aren't capped by Waze's 200 alert limit, padded area-cached,
      *  300 ms debounce, failure never cached so next viewport retries. */
-    private fun refreshWazePolice(south: Double, west: Double, north: Double, east: Double, zoom: Double) {
-        if (!app.vela.ui.WazeAlertsPrefs.masterOn.value || zoom < app.vela.core.data.WazePoliceAlerts.MIN_ZOOM) {
+    private fun refreshWazePolice(
+        south: Double,
+        west: Double,
+        north: Double,
+        east: Double,
+        zoom: Double,
+        force: Boolean = false,
+    ) {
+        val allowed = app.vela.ui.WazeAlertsPrefs.enabledCategories()
+        if (app.vela.ui.GoogleFree.on.value || allowed.isEmpty() || zoom < app.vela.core.data.WazePoliceAlerts.MIN_ZOOM) {
             wazePoliceBox = null
             wazePoliceFetchRealtime = 0L
             wazePoliceJob?.cancel()
@@ -9666,21 +9726,19 @@ class MapViewModel @Inject constructor(
         }
         val nowRealtime = android.os.SystemClock.elapsedRealtime()
         val cLat = (south + north) / 2; val cLng = (west + east) / 2
-        wazePoliceBox?.let { b ->
-            val insLat = (b[2] - b[0]) * 0.25; val insLng = (b[3] - b[1]) * 0.25
-            if (nowRealtime - wazePoliceFetchRealtime < 60_000L &&
-                cLat in (b[0] + insLat)..(b[2] - insLat) && cLng in (b[1] + insLng)..(b[3] - insLng)) return
+        if (!force) {
+            wazePoliceBox?.let { b ->
+                val insLat = (b[2] - b[0]) * 0.25; val insLng = (b[3] - b[1]) * 0.25
+                if (nowRealtime - wazePoliceFetchRealtime < 60_000L &&
+                    cLat in (b[0] + insLat)..(b[2] - insLat) && cLng in (b[1] + insLng)..(b[3] - insLng)) return
+            }
         }
         wazePoliceJob?.cancel()
         wazePoliceJob = viewModelScope.launch {
-            delay(300)
+            if (!force) delay(300)
             val padLat = (north - south) * 0.5; val padLng = (east - west) * 0.5
             val s = south - padLat; val n = north + padLat; val w = west - padLng; val e = east + padLng
-            val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    webWazePolice.fetchAlerts(s, w, n, e) ?: app.vela.core.data.WazePoliceAlerts.fetchInBox(http, s, w, n, e)
-                }.getOrNull()
-            }
+            val res = fetchWazeAlertsFiltered(s, w, n, e, allowed)
             if (res == null) {
                 diag.record("wazepolice", "alerts fetch failed at z${"%.1f".format(zoom)}", "box [$s,$w,$n,$e]")
                 return@launch
@@ -9690,14 +9748,7 @@ class MapViewModel @Inject constructor(
             diag.record("wazepolice", "showing ${res.size} waze alert(s) at z${"%.1f".format(zoom)}", "waze georss")
             val nowMs = System.currentTimeMillis()
             _state.update { st ->
-                val outside = st.wazePolice.filter {
-                    (it.loc.lat < s || it.loc.lat > n || it.loc.lng < w || it.loc.lng > e) && !it.isExpired(nowMs)
-                }
-                val combined = (outside + res)
-                    .distinctBy { it.id }
-                    .filter { !it.isExpired(nowMs) }
-                    .take(600)
-                st.copy(wazePolice = combined)
+                st.copy(wazePolice = mergeWazeAlerts(st.wazePolice, res, s, w, n, e, allowed, nowMs))
             }
             if (_state.value.routes.isNotEmpty()) {
                 refreshPoliceOnRoute(_state.value.routes)
@@ -9809,8 +9860,9 @@ class MapViewModel @Inject constructor(
      */
     fun refreshPoliceOnRoute(routes: List<Route>) {
         policeRouteJob?.cancel()
-        if (!app.vela.ui.WazeAlertsPrefs.masterOn.value || routes.isEmpty()) {
-            if (_state.value.policeOnRoute.isNotEmpty()) _state.update { it.copy(policeOnRoute = emptyList()) }
+        val allowed = app.vela.ui.WazeAlertsPrefs.enabledCategories()
+        if (app.vela.ui.GoogleFree.on.value || allowed.isEmpty() || routes.isEmpty()) {
+            if (_state.value.wazeOnRoute.isNotEmpty()) _state.update { it.copy(wazeOnRoute = emptyList()) }
             return
         }
         policeRouteJob = viewModelScope.launch {
@@ -9826,39 +9878,22 @@ class MapViewModel @Inject constructor(
             val w = allLngs.minOrNull()!! - degPad
             val e = allLngs.maxOrNull()!! + degPad
 
-            val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    webWazePolice.fetchAlerts(s, w, n, e) ?: app.vela.core.data.WazePoliceAlerts.fetchInBox(http, s, w, n, e)
-                }.getOrNull()
-            }
+            val res = fetchWazeAlertsFiltered(s, w, n, e, allowed)
             if (!res.isNullOrEmpty()) {
                 val nowMs = System.currentTimeMillis()
                 _state.update { st ->
-                    val outside = st.wazePolice.filter {
-                        (it.loc.lat < s || it.loc.lat > n || it.loc.lng < w || it.loc.lng > e) && !it.isExpired(nowMs)
-                    }
-                    val combined = (outside + res)
-                        .distinctBy { it.id }
-                        .filter { !it.isExpired(nowMs) }
-                        .take(600)
-                    st.copy(wazePolice = combined)
+                    st.copy(wazePolice = mergeWazeAlerts(st.wazePolice, res, s, w, n, e, allowed, nowMs))
                 }
             }
 
-            val currentAlerts = _state.value.wazePolice
+            val nowMs = System.currentTimeMillis()
+            val currentAlerts = _state.value.wazePolice.filter { !it.isExpired(nowMs) && it.category() in allowed }
             val counts = withContext(Dispatchers.Default) {
                 routes.map { r ->
-                    val poly = r.polyline
-                    if (poly.size < 2) 0
-                    else {
-                        val cum = app.vela.core.nav.RouteBar.cumulative(poly)
-                        currentAlerts.count { alert ->
-                            app.vela.core.nav.RouteBar.alongMeters(poly, cum, alert.loc, 60.0) != null
-                        }
-                    }
+                    app.vela.core.data.WazePoliceAlerts.summarizeAlongRoute(currentAlerts, r.polyline, 60.0)
                 }
             }
-            _state.update { it.copy(policeOnRoute = counts) }
+            _state.update { it.copy(wazeOnRoute = counts) }
         }
     }
 

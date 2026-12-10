@@ -337,8 +337,12 @@ private const val HUMP_IMG = "vela-hump" // speed hump/bump/table/cushion (same 
 private const val SPEEDCAM_SRC = "vela-speedcam-src" // fixed radar cameras (OSM), opt-in layer
 private const val SPEEDCAM_LAYER = "vela-speedcam"
 private const val SPEEDCAM_IMG = "vela-speedcam-badge"
+private const val WAZE_JAMS_SRC = "vela-waze-jams-src"
+private const val WAZE_JAMS_CASING_LAYER = "vela-waze-jams-casing"
+private const val WAZE_JAMS_LAYER = "vela-waze-jams"
 private const val WAZE_POLICE_SRC = "vela-waze-police-src" // live police & incident reports from Waze
 private const val WAZE_POLICE_LAYER = "vela-waze-police"
+private const val WAZE_POLICE_CLUSTER_M = 45.0
 private const val WAZE_POLICE_IMG = "vela-waze-police-badge"
 private const val WAZE_ACCIDENT_IMG = "vela-waze-accident-badge"
 private const val WAZE_HAZARD_IMG = "vela-waze-hazard-badge"
@@ -4112,6 +4116,13 @@ fun VelaMapView(
                         ).filter { id -> tapStyle.getLayer(id) != null }
                     val underFinger = if (bizIconLayers.isEmpty()) emptyList() else
                         runCatching { map.queryRenderedFeatures(p, *bizIconLayers.toTypedArray()) }.getOrNull().orEmpty()
+                    // A rendered Waze badge drawn right under the finger always takes priority over
+                    // underlying POI icons/labels so alerts near shops or landmarks stay tappable.
+                    underFinger.filter { it.hasProperty(WAZE_POLICE_INDEX_PROP) }.minByOrNull(::screenDist2)
+                        ?.let { directWaze ->
+                            wazePoliceNow.value.getOrNull(directWaze.getNumberProperty(WAZE_POLICE_INDEX_PROP).toInt())
+                                ?.let { alert -> policeAlertTap.value(alert); return@handleTap true }
+                        }
                     // Dots stay tappable, and so does a tap a hair off an icon: the pixel answer is
                     // used only when it actually holds a named place, otherwise the old box rules run.
                     val bizPool = underFinger.takeIf { u ->
@@ -6558,6 +6569,67 @@ PropertyFactory.iconPadding(2f),
             topBubble != null -> style.addLayerAbove(camLayer, topBubble) // same rule as the Flock badges
             style.getLayer(AMBIENT_LAYER) != null -> style.addLayerBelow(camLayer, AMBIENT_LAYER)
             else -> style.addLayer(camLayer)
+        }
+    }
+
+    // Live crowdsourced traffic jam lines from Waze (drawn below route lines and map badges).
+    if (style.getSource(WAZE_JAMS_SRC) == null) {
+        style.addSource(GeoJsonSource(WAZE_JAMS_SRC))
+        val jamWidth = Expression.interpolate(
+            Expression.linear(), Expression.zoom(),
+            Expression.stop(6f, 2.5f),
+            Expression.stop(10f, 3.5f),
+            Expression.stop(14f, 5.0f),
+            Expression.stop(18f, 7.5f),
+        )
+        val jamCasingWidth = Expression.interpolate(
+            Expression.linear(), Expression.zoom(),
+            Expression.stop(6f, 4.0f),
+            Expression.stop(10f, 5.5f),
+            Expression.stop(14f, 7.5f),
+            Expression.stop(18f, 10.5f),
+        )
+        val jamColor = Expression.match(
+            Expression.get("level"),
+            Expression.literal("#FFA000"),
+            Expression.stop(1, Expression.literal("#FFA000")),
+            Expression.stop(2, Expression.literal("#FB8C00")),
+            Expression.stop(3, Expression.literal("#F4511E")),
+            Expression.stop(4, Expression.literal("#D32F2F")),
+            Expression.stop(5, Expression.literal("#B71C1C")),
+        )
+        val jamCasing = LineLayer(WAZE_JAMS_CASING_LAYER, WAZE_JAMS_SRC).apply {
+            setMinZoom(6f)
+            setProperties(
+                PropertyFactory.lineColor("#FFFFFF"),
+                PropertyFactory.lineOpacity(0.75f),
+                PropertyFactory.lineWidth(jamCasingWidth),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            )
+        }
+        val jamLine = LineLayer(WAZE_JAMS_LAYER, WAZE_JAMS_SRC).apply {
+            setMinZoom(6f)
+            setProperties(
+                PropertyFactory.lineColor(jamColor),
+                PropertyFactory.lineOpacity(0.9f),
+                PropertyFactory.lineWidth(jamWidth),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            )
+        }
+        val anchor = when {
+            style.getLayer(ALT_ROUTE_LAYER) != null -> ALT_ROUTE_LAYER
+            style.getLayer(ROUTE_LAYER + ROUTE_OUTLINE_SUFFIX) != null -> ROUTE_LAYER + ROUTE_OUTLINE_SUFFIX
+            style.getLayer(ROUTE_LAYER) != null -> ROUTE_LAYER
+            else -> style.layers.firstOrNull { it is SymbolLayer }?.id
+        }
+        if (anchor != null) {
+            style.addLayerBelow(jamCasing, anchor)
+            style.addLayerAbove(jamLine, WAZE_JAMS_CASING_LAYER)
+        } else {
+            style.addLayer(jamCasing)
+            style.addLayer(jamLine)
         }
     }
 
@@ -10286,6 +10358,8 @@ private fun applyData(
     // feature; detail layers stay pinned at FLOCK_DETAIL_ZOOM) and to the speed-camera layer.
     style.getLayer(FLOCK_CLUSTER_LAYER)?.setMinZoom(if (route.isEmpty()) 13f else 11f)
     style.getLayer(SPEEDCAM_LAYER)?.setMinZoom(if (route.isEmpty()) 8.0f else 6.0f)
+    style.getLayer(WAZE_JAMS_CASING_LAYER)?.setMinZoom(if (route.isEmpty()) 7.0f else 6.0f)
+    style.getLayer(WAZE_JAMS_LAYER)?.setMinZoom(if (route.isEmpty()) 7.0f else 6.0f)
     style.getLayer(WAZE_POLICE_LAYER)?.setMinZoom(if (route.isEmpty()) 7.0f else 6.0f)
 
     // ALPR/Flock cameras → icon features (identity-gated like the controls). Empty when the layer's
@@ -10341,22 +10415,48 @@ private fun applyData(
         lastAppliedSpeedCams = speedCameras
     }
 
-    // Live crowdsourced reports from Waze -> icon features. Empty clears the source.
+    // Live crowdsourced reports from Waze -> icon features (same-category 45m declutter) + jam lines.
     if (wazePolice != lastAppliedWazePolice) {
-        val features = wazePolice.mapIndexed { idx, it ->
-            Feature.fromGeometry(Point.fromLngLat(it.loc.lng, it.loc.lat)).apply {
+        val indexed = wazePolice.mapIndexed { idx, alert -> idx to alert }
+        val deduped = indexed
+            .groupBy { (_, alert) -> if (alert.isCamera()) "CAM" else alert.category().name }
+            .values
+            .flatMap { group ->
+                app.vela.core.data.MapDeclutter.cluster(group, WAZE_POLICE_CLUSTER_M) { it.second.loc }
+                    .map { cluster ->
+                        cluster.members.maxWithOrNull(
+                            compareBy<Pair<Int, app.vela.core.data.WazePoliceAlert>>(
+                                { it.second.nThumbsUp },
+                                { it.second.reliability },
+                                { it.second.pubMillis },
+                            ),
+                        ) ?: cluster.members.first()
+                    }
+            }
+        val features = deduped.map { (idx, alert) ->
+            Feature.fromGeometry(Point.fromLngLat(alert.loc.lng, alert.loc.lat)).apply {
                 addNumberProperty(WAZE_POLICE_INDEX_PROP, idx)
                 val icon = when {
-                    it.isCamera() -> SPEEDCAM_IMG
-                    it.isPothole() -> WAZE_POTHOLE_IMG
-                    else -> it.category().iconId
+                    alert.isCamera() -> SPEEDCAM_IMG
+                    alert.isPothole() -> WAZE_POTHOLE_IMG
+                    else -> alert.category().iconId
                 }
                 addStringProperty("icon", icon)
-                addStringProperty("type", it.type)
+                addStringProperty("type", alert.type)
             }
         }
         style.getSourceAs<GeoJsonSource>(WAZE_POLICE_SRC)?.setGeoJson(
             FeatureCollection.fromFeatures(features),
+        )
+        val jamFeatures = wazePolice.mapNotNull { alert ->
+            if (alert.category() != app.vela.core.data.WazeAlertCategory.JAM || alert.line.size < 2) return@mapNotNull null
+            val pts = alert.line.map { Point.fromLngLat(it.lng, it.lat) }
+            Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
+                addNumberProperty("level", alert.reliability.coerceIn(1, 5))
+            }
+        }
+        style.getSourceAs<GeoJsonSource>(WAZE_JAMS_SRC)?.setGeoJson(
+            FeatureCollection.fromFeatures(jamFeatures),
         )
         lastAppliedWazePolice = wazePolice
     }
